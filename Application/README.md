@@ -1,7 +1,7 @@
 # PDF Forensics Suite
 
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
-![Version](https://img.shields.io/badge/version-1.3.0-informational)
+![Version](https://img.shields.io/badge/version-1.4.1-informational)
 ![Python](https://img.shields.io/badge/python-3.9%2B-blue)
 
 A forensic analysis toolkit for PDF documents. The PDF Forensics Suite examines
@@ -82,15 +82,39 @@ the command line for scripted and batch work.
   supply (see [Encrypted PDFs](#encrypted-pdfs)).
 
 **Outputs**
-- 22 interactive HTML reports (sortable, filterable, exportable to CSV),
+- 23 interactive HTML reports (sortable, filterable, exportable to CSV),
   including a Timeline Analysis of every timestamp of every revision of each
-  document, normalised to UTC (also as an Excel spreadsheet).
-- Relationship graphs of reused images across pages and documents.
+  document, normalised to UTC (also as an Excel spreadsheet), and the images
+  removed between a document's versions.
+- Relationship graphs of reused images across pages and documents (see
+  *Relationship graphs* below).
 - Excel triage spreadsheet, Document Risk Overview spreadsheet and Timeline
-  Analysis spreadsheet.
+  Analysis spreadsheet, each an Excel table with Review and Examiner notes
+  columns, a print layout, and sheets of ready-made views, filtering tips
+  and a glossary.
 - A **case index**: one landing page linking to every output for the case, with
   a manifest of output files and their MD5 hashes.
 - All results stored in a SQLite database for repeatable, auditable review.
+
+**Relationship graphs**
+- Graph the whole case, a list of documents (for example the Path column of
+  the triage spreadsheet), or one graph per group of documents that share
+  images, with an index page that finds any document's group. Images shared
+  by many documents (logos, letterheads) can be left out, and the expected
+  size is checked before generating, with suggestions for a graph too large
+  to read.
+- Filters by creation or modification date (in UTC), author, producer,
+  creator, PDF version and document, each with counts. Exclusions, filters
+  and the images chosen for a report are saved as a view and loaded again,
+  and every report made from a graph states the scope, filters and
+  exclusions in force.
+- Each graph lists what it covers and what it leaves out, with reasons;
+  prior versions are drawn with the images removed between versions marked;
+  nodes that settle on top of one another are moved apart or badged.
+- **Export a graph for sharing** (or `share-graph`): a copy that opens
+  without an internet connection, with its full-size images, saved views, a
+  README and an MD5/SHA-256 manifest. **Share…** in the graph gives the
+  steps, with the paths to copy.
 
 **Large cases**
 - Several PDFs processed at once, one process each, largest first, with
@@ -153,6 +177,7 @@ command. `python pdf_forensics.py --version` prints the version and build.
 | `triage` | Fast scan of PDFs into an Excel spreadsheet |
 | `report` | Generate HTML reports from a case database |
 | `graph` | Generate an image-relationship graph from a case database |
+| `share-graph` | Export a graph, or a set of group graphs, for sharing |
 
 ```bash
 # Full analysis into a case folder (with a case number for the session)
@@ -174,6 +199,13 @@ python pdf_forensics.py --case 2026-0001 report case.db -r metadata text_overlay
 
 # Relationship graph (scope: all_placements, cross_page or cross_document)
 python pdf_forensics.py --case 2026-0001 graph case.db -s cross_document -o graph.html
+
+# Graph only the documents in a list, one graph per group, leaving out
+# images shared by more than 20 documents
+python pdf_forensics.py --case 2026-0001 graph case.db -s all_placements -l selected.txt --groups --leave-out-shared-over 20 -o graph.html
+
+# Export a graph (or a group index page) for sharing, with a saved view
+python pdf_forensics.py share-graph graph.html --add all_placements_view_2026-12-21.json
 ```
 
 Wildcards such as `*.pdf` work on every platform: on Windows (cmd and
@@ -186,7 +218,7 @@ Key options:
 
 | Option | Commands | Meaning |
 |---|---|---|
-| `-l`, `--pdf-list` | analyze, triage | Text file of PDF paths, one per line |
+| `-l`, `--pdf-list` | analyze, triage, graph | Text file of PDF paths, one per line (graph: only those documents, with their prior versions) |
 | `-p`, `--password-list` | analyze, triage | Text file of candidate passwords, one per line |
 | `-o` | all | Output folder (analyze, report) or file (triage, graph) |
 | `-d`, `--database` | analyze | Database path |
@@ -199,6 +231,12 @@ Key options:
 | `--visual` | report | Also generate the Visual Overlay reports (one per document, with an index) |
 | `-s`, `--scope` | graph | `all_placements`, `cross_page` or `cross_document` |
 | `--separate-versions` | graph | Treat prior versions as separate documents |
+| `--leave-out-shared-over N` | graph | Leave out images shared by more than N documents |
+| `--groups` | graph | One graph per group of documents that share images, with an index page |
+| `--show-pages` | graph | A node for every page between document and image (the 1.3.0 layout) |
+| `--images-dir` | graph | Folder of extracted images for *Open image in new tab* (default: beside the database) |
+| `--add FILE …` | share-graph | Saved views and reports to include |
+| `--no-images`, `--no-zip` | share-graph | Do not copy the full-size images; do not zip the package |
 
 ## Reports
 
@@ -206,7 +244,7 @@ Key options:
 |---|---|
 | Document Overview & Provenance | Encrypted Files · Document Risk Summary · Document Risk Dossier · PDF Metadata · Creator / Producer Analysis · EXIF & GPS Data · Incremental Updates (%%EOF Analysis) · Version Anachronism · Timeline Analysis |
 | Manipulation & Alteration | Concealment Overview · Manipulation Detail · Text Overlay Detection · Font Consistency Analysis · Overlap & Concealment Detail · DPI / Resolution Analysis |
-| Image Analysis | High-Risk Images · Off-Page Images · Stamp / Signature Reuse Candidates |
+| Image Analysis | High-Risk Images · Off-Page Images · Stamp / Signature Reuse Candidates · Images Removed Between Versions |
 | Cross-Document & Review | Duplicate Submissions · Cross-Document Image Reuse · Document Comparison Matrix · Document Comments |
 
 Also produced: the **Visual Overlay reports** (an index page linking one
@@ -425,8 +463,10 @@ automated tests (`python -m unittest discover -s tests -t .`).
 
 ## Versioning
 
-This is **version 1.3.0** (build 2026-11-24c), a feature release after
-version 1.0.0, the first frozen release. Changes after 1.0 are released
+This is **version 1.4.1** (build 2026-12-21i, released 2026-12-21), a
+feature release after version 1.3.0; version 1.4.0 was not released
+separately, and its changes are part of 1.4.1. Version 1.0.0 was the first
+frozen release. Changes after 1.0 are released
 as incremental updates (1.0.1, 1.0.2, …) and new features raise the minor
 version (1.1.0); each release has its own build marker.
 `python pdf_forensics.py --version` prints the version and build you are

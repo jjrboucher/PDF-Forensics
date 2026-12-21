@@ -1,8 +1,8 @@
 # PDF Forensics Suite — Changelog
 
-**Current: version 1.4.1 in development (build 2026-12-21i), on top of 1.4.0 (in final review, build 2026-12-10f); last release 1.3.0 — 2026-11-24 (build 2026-11-24c)** · schema revision 11. Version 1.0.0 (build 2026-10-20) is frozen. Later changes are released as incremental updates (1.0.1, 1.0.2, …); for each, update `__version__` and `BUILD_DATE` in `pdf_forensics/__init__.py` and add a dated entry below. Dated entries record when each change was made and are kept as historical record.
+**Current: version 1.4.1 — released 2026-12-21 (build 2026-12-21i), the release after 1.3.0 (2026-11-24, build 2026-11-24c); version 1.4.0 (last build 2026-12-10f) was not released separately and is part of 1.4.1** · schema revision 11. Version 1.0.0 (build 2026-10-20) is frozen. Later changes are released as incremental updates (1.0.1, 1.0.2, …); for each, update `__version__` and `BUILD_DATE` in `pdf_forensics/__init__.py` and add a dated entry below. Dated entries record when each change was made and are kept as historical record.
 
-## Version 1.4.1 — in development
+## Version 1.4.1 — 2026-12-21 (build 2026-12-21i)
 
 Spreadsheets an examiner can work in. Database schema revision 11
 (additive: three columns on `timeline_events`; older databases are migrated
@@ -363,7 +363,7 @@ document").
 - `reports/xlsx_help.py` (new) holds the shared pieces. Tests:
   `tests/test_timeline_checks.py`, `tests/test_workbooks_141.py`.
 
-## Version 1.4.0 — in development
+## Version 1.4.0 — not released separately (included in 1.4.1)
 
 Graphs for large cases. No database schema change (revision 10).
 

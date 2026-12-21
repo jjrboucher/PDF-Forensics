@@ -1,13 +1,21 @@
 # PDF Forensics Suite — Release Notes
 
-## Version 1.4.1 (in development)
+## Version 1.4.1
 
-**Build:** 2026-12-21i · **Database schema:** revision 11 (additive; older
-databases are upgraded when opened) · follows 1.4.0 · release date to be
-set at sign-off.
+**Released:** 2026-12-21 · **Build:** 2026-12-21i · **Database schema:**
+revision 11 (additive; older databases are upgraded when opened) · follows
+1.3.0.
 
-Version 1.4.1 makes the three spreadsheets easier to work in. Each now
-explains itself and has room for the examiner's review.
+Version 1.4.0 was not released on its own: 1.4.1 is the release after
+1.3.0 and includes everything in 1.4.0 (see **Version 1.4.0** below), the
+graphs made usable on large cases, with filters and saved views. 1.4.1
+adds sharing of graphs, and makes the three spreadsheets easier to work
+in: each now explains itself and has room for the examiner's review.
+
+**Upgrading from 1.3.0:** databases are used as they are and upgraded on
+first use. Generate graphs and workbooks again to get the new features;
+timeline flags in databases analysed before 1.4.1 show "not recorded"
+until they are analysed again.
 
 ### What changed
 
@@ -85,10 +93,10 @@ explains itself and has room for the examiner's review.
   counts, analysis IDs and the last actions (no file names) to help
   diagnose a case with no record.
 
-## Version 1.4.0 (in development)
+## Version 1.4.0 (not released separately; included in 1.4.1)
 
-**Build:** 2026-12-10f · **Database schema:** revision 10 (unchanged) ·
-release date to be set at sign-off.
+**Build:** 2026-12-10f (last 1.4.0 build) · **Database schema:** revision 10
+(unchanged).
 
 Version 1.4.0 makes the image graphs usable on large cases and makes every
 graph state what it covers. The Graph Report Reference (technical and
