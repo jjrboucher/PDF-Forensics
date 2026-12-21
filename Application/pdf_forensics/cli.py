@@ -86,6 +86,27 @@ def main_cli():
                          help="Scope for duplicate detection")
     p_graph.add_argument("-o", "--output", default=None,
                          help="Output HTML file path")
+    p_graph.add_argument("--images-dir", default=None,
+                         help="Folder of extracted images for 'Open image "
+                              "in new tab' (default: extracted_images "
+                              "beside the database); files are matched "
+                              "by MD5")
+    p_graph.add_argument("--leave-out-shared-over", type=int, default=None,
+                         metavar="N",
+                         help="Leave out images shared by more than N "
+                              "documents (N of 2 or more; a document and "
+                              "its prior versions count as one unless "
+                              "--separate-versions). Off by default.")
+    p_graph.add_argument("--groups", action="store_true",
+                         help="One graph per group of documents that share "
+                              "images, with an index page (written at the "
+                              "output path; the group graphs in a folder "
+                              "beside it)")
+    p_graph.add_argument("--show-pages", action="store_true",
+                         help="A node for every page between document and "
+                              "image (the 1.3.0 layout); by default "
+                              "documents link straight to their images, "
+                              "each link labelled with the pages")
     p_graph.add_argument("--separate-versions", action="store_true",
                          help="Treat each extracted prior version as a "
                               "separate document in cross-document scope "
@@ -93,6 +114,31 @@ def main_cli():
                               "prior versions by lineage, so within-"
                               "version reuse is not counted as "
                               "cross-document)")
+    p_graph.add_argument("-l", "--pdf-list", default=None,
+                         help="Graph only the documents in this text file "
+                              "(one full path per line, as for analyze "
+                              "--pdf-list), looked up in the database; "
+                              "their prior versions come with them")
+
+    # --- share-graph subcommand (1.4.1, build 2026-12-18e) ---
+    p_share = sub.add_parser(
+        "share-graph",
+        help="Export a graph (or a set of group graphs) for sharing: the "
+             "drawing library built in, the full-size images copied, "
+             "saved views added, with a README and an MD5/SHA-256 "
+             "manifest")
+    p_share.add_argument("graph", help="Graph HTML file, or the index page "
+                                       "of a set of group graphs")
+    p_share.add_argument("-o", "--output-dir", default=None,
+                         help="Folder to write the package in (default: "
+                              "beside the graph)")
+    p_share.add_argument("--add", nargs="*", default=[], metavar="FILE",
+                         help="Saved views (.json) and reports made from "
+                              "the graph to include")
+    p_share.add_argument("--no-images", action="store_true",
+                         help="Do not copy the full-size images")
+    p_share.add_argument("--no-zip", action="store_true",
+                         help="Do not zip the package folder")
 
     # --- report subcommand ---
     p_report = sub.add_parser("report",
@@ -190,9 +236,35 @@ def main_cli():
         _cli_report(args, session)
     elif args.command == "triage":
         _cli_triage(args, session, case)
+    elif args.command == "share-graph":
+        _cli_share_graph(args, session)
 
     print()
     print("Processing complete.")
+
+
+def _cli_share_graph(args, session):
+    """Export a graph for sharing (graph/share.py)."""
+    from pdf_forensics.graph.share import export_for_sharing
+    from pdf_forensics.pathutil import norm_path
+    src = norm_path(args.graph)
+    if not src or not os.path.isfile(src):
+        print(f"Error: graph not found: {args.graph}")
+        sys.exit(1)
+    out = args.output_dir or os.path.dirname(os.path.abspath(src))
+    extras = [norm_path(p) for p in (args.add or [])]
+    st = export_for_sharing(src, out, extras=extras,
+                            include_images=not args.no_images,
+                            make_zip=not args.no_zip, progress=print)
+    print(f"Package: {st['package']}")
+    if st.get("zip"):
+        print(f"Zip:     {st['zip']}")
+    session.log(f"Graph exported for sharing: {st['pages']} page(s), "
+                f"{st['images']} image(s), {st['conversions']} conversion(s),"
+                f" {st['extras']} added file(s), offline "
+                f"{'yes' if st['offline'] else 'no'}"
+                + (f", zip SHA-256 {st['zip_sha256']}" if st.get("zip")
+                   else ""))
 
 
 def _expand_pdf_args(items, session=None):
@@ -482,52 +554,122 @@ def _cli_graph(args, session):
     validate_database(conn)
 
     group_versions = not args.separate_versions
-    rows = load_data(conn, scope=args.scope,
-                     group_versions=group_versions)
-    if not rows:
-        print(f"No data for scope: {args.scope}")
+    sel = None
+    if getattr(args, "pdf_list", None):
+        if not os.path.isfile(args.pdf_list):
+            print(f"Error: List file not found: {args.pdf_list}")
+            sys.exit(1)
+        from pdf_forensics.graph import selection as _gsel
+        sel = _gsel.resolve_list(conn, args.pdf_list)
+        _gsel.log_selection(session, sel)
+        print(f"List {sel['list_name']} ({sel['encoding']}): "
+              f"{_gsel.summary(sel)}")
+        for _kind, line in _gsel.detail_lines(sel):
+            print(f"  {line}")
+        if not sel["documents"]:
+            print("No document in the list is in this case.")
+            conn.close()
+            sys.exit(1)
+    ids = sorted(sel["ids"]) if sel else None
+    over = getattr(args, "leave_out_shared_over", None)
+    if over is not None and over < 2:
+        print("Error: --leave-out-shared-over must be 2 or more.")
         conn.close()
-        return
+        sys.exit(1)
+    show_pages = bool(getattr(args, "show_pages", False))
 
+    # Expected size first (build 2026-12-10): a warning past
+    # sizing.LARGE_NODES nodes or LARGE_LINKS links, with what would help.
     import time as _time
+    from pdf_forensics.graph import sizing as _sz
+    _tc0 = _time.perf_counter()
+    cc = _sz.CaseCounts(conn, ids)
+    per_group = bool(getattr(args, "groups", False))
+    if per_group:
+        _m, _s1 = cc.groups(args.scope, group_versions, show_pages, over)
+        size = _sz.largest_of_groups(_m, _s1)
+        print(f"Expected: {_sz.groups_text(_m, _s1)}")
+    else:
+        size = cc.size(args.scope, group_versions, show_pages, over)
+        print(f"Expected size: {_sz.size_text(size)}")
+    if over:
+        print(f"Leaving out images shared by more than {over} documents: "
+              f"{cc.wide_text(over, group_versions)[0]}.")
+    if _sz.is_large(size):
+        print(f"Warning: a large graph (over {_sz.LARGE_NODES:,} nodes or "
+              f"{_sz.LARGE_LINKS:,} links) is slow to open and hard to "
+              f"read. To make it smaller:")
+        for line in _sz.suggestions(cc, args.scope, group_versions,
+                                    show_pages, over, groups=per_group):
+            print(f"  - {line}")
+
     from pdf_forensics import perf as _perf
     _gpf = _perf.get(session)
+    _gpf.event("graph_size", args.scope, _time.perf_counter() - _tc0,
+               nodes=size["nodes"], links=size["links"],
+               leave_out_over=over or 0)
     _gpf.load_begin()
     _tg0 = _time.perf_counter()
-    md5_set = {row[6] for row in rows}
-    image_bytes = load_image_bytes(conn, md5_set)
-    findings_by_md5 = load_findings_for_md5s(conn, md5_set)
-
-    _tt0 = _time.perf_counter()
-    thumbnails = {}
-    for md5, (blob, ext, w, h) in image_bytes.items():
-        thumb = make_thumbnail_data_uri(blob, ext, w, h)
-        if thumb:
-            thumbnails[md5] = thumb
-    _gpf.event("graph_thumbnails", args.scope, _time.perf_counter() - _tt0,
-               images=len(image_bytes))
-
-    G = build_graph(rows, thumbnails)
-    image_meta = build_image_metadata(rows, findings_by_md5)
-    doc_meta = build_document_metadata(rows)
 
     scope_label = args.scope.replace("_", "")
+    if sel:
+        scope_label += "-" + _gsel.file_label(sel["list_name"])
     out_path = args.output or session.make_graph_path(scope_label)
     if not out_path:
         out_path = f"graph-{scope_label}.html"
 
-    visualize_graph(
-        G, image_meta, thumbnails, args.database,
-        doc_meta=doc_meta, output_path=out_path,
-        case_number=session.case_number,
-        scope=args.scope, group_versions=group_versions)
-
+    from pdf_forensics.graph.generate import generate_scope
+    from pdf_forensics.graph.coverage import summary_text
+    res = generate_scope({
+        "db": args.database, "scope": args.scope,
+        "group_versions": group_versions, "out_path": out_path,
+        "case_number": session.case_number, "analysis_ids": ids,
+        "selection": _gsel.payload(sel) if sel else None,
+        "selection_detail": _gsel.detail(sel) if sel else None,
+        "show_pages": show_pages,
+        "images_dir": getattr(args, "images_dir", None),
+        "leave_out_over": over, "groups": per_group,
+        "keep_graph": not per_group})
+    if res.get("left_out_all"):
+        print(f"Every image in scope {args.scope} is shared by more than "
+              f"{over} documents; nothing to graph.")
+        conn.close()
+        return
+    if not res.get("rows"):
+        print(f"No data for scope: {args.scope}")
+        conn.close()
+        return
+    if res.get("left_out"):
+        lo = res["left_out"]
+        _ao = lo.get("analyses_only")
+        print(f"Left out: {lo['images']} image(s) shared by more than "
+              f"{lo['over']} documents; {lo['documents_only']} document(s)"
+              + (f" ({_ao} counting each prior version separately)"
+                 if _ao is not None and _ao != lo["documents_only"] else "")
+              + " had no other image in scope.")
+    print(res["coverage_text"])
+    print(res["fullsize"]["text"])
+    if per_group:
+        gr = res["groups"]
+        print(f"{gr['count']} group graph(s)"
+              + (" and one graph of documents on their own"
+                 if gr["singles"] else "")
+              + f" in {gr['folder']}; largest {gr['largest_nodes']:,} "
+              f"nodes, {gr['largest_links']:,} links.")
+        rows, G = [], None
+    else:
+        rows, G = res["_rows"], res["_graph"]
+    md5_set = {row[6] for row in rows}
     session.register_output("graph", out_path)
     _gpf.event("graph", args.scope, _time.perf_counter() - _tg0,
-               placements=len(rows), unique_images=len(md5_set))
+               placements=res["rows"], unique_images=res["unique_images"],
+               groups=(res.get("groups") or {}).get("count", 0),
+               **({"listed_documents": sel["documents"]} if sel else {}))
     _gpf.load_end("graphs")
-    graph_print_summary(rows, G, len(thumbnails))
-    print(f"\nGraph written to: {out_path}")
+    if G is not None:
+        graph_print_summary(rows, G, res.get("thumbnails", 0))
+    print(f"\n{'Index page' if per_group else 'Graph'} written to: "
+          f"{out_path}")
     from pdf_forensics.reports.case_index import refresh_case_index
     _idx = refresh_case_index(session, log=print)
     if _idx:

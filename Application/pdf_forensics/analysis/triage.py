@@ -6,6 +6,9 @@ Produces an Excel workbook with two worksheets:
     producer, font count, version count, hash)
   - pdf-metadata: full metadata dump (one row per PDF, all metadata
     fields as columns)
+and, since v1.4.1, Created/Modified (UTC) as real dates, an Excel table
+with Review and Examiner notes, a print layout, and the sheets Triage
+views, How to filter and Glossary (reports/xlsx_help.py).
 
 Skips deep analysis (no image extraction, no risk scoring, no
 overlap detection). Uses only PyMuPDF for speed.
@@ -699,7 +702,8 @@ def run_triage(pdf_paths, output_path, session=None,
         "Filename", "Source", "Path", "Size (bytes)", "Pages",
         "Images", "Fonts", "Versions (%%EOF)",
         "DPI Min", "DPI Max", "Mixed DPI",
-        "Created", "Modified", "Author", "Creator",
+        "Created", "Modified", "Created (UTC)", "Modified (UTC)",
+        "Date timezone", "Author", "Creator",
         "Producer", "Title", "PDF Version",
         "Encrypted", "Encryption Status", "Password", "Prior-Version Check",
         "MD5",
@@ -721,6 +725,7 @@ def run_triage(pdf_paths, output_path, session=None,
             r["dpi_min"], r["dpi_max"], r["dpi_mixed"],
             _safe_str(r["created"]),
             _safe_str(r["modified"]),
+            *_utc_dates(r),
             _safe_str(r["author"]),
             _safe_str(r["creator"]),
             _safe_str(r["producer"]),
@@ -736,6 +741,8 @@ def run_triage(pdf_paths, output_path, session=None,
             cell = ws1.cell(row=row_idx, column=col, value=val)
             cell.font = cell_font
             cell.border = border
+            if isinstance(val, datetime):
+                cell.number_format = "dd-mmm-yyyy HH:mm:ss"
 
     # Auto-fit column widths
     for col_idx in range(1, len(triage_headers) + 1):
@@ -747,9 +754,22 @@ def run_triage(pdf_paths, output_path, session=None,
         col_letter = get_column_letter(col_idx)
         ws1.column_dimensions[col_letter].width = max_len + 3
 
+    for k in ("Created (UTC)", "Modified (UTC)"):
+        ws1.column_dimensions[get_column_letter(
+            triage_headers.index(k) + 1)].width = 21
+
     ws1.freeze_panes = "C2"
-    last_col = get_column_letter(len(triage_headers))
-    ws1.auto_filter.ref = f"A1:{last_col}{len(results) + 1}"
+
+    # v1.4.1: Review and Examiner notes, an Excel table, printing
+    from pdf_forensics.reports import xlsx_help as X
+
+    def _style_head(cell):
+        cell.font, cell.fill = header_font, header_fill
+        cell.alignment, cell.border = header_align, border
+    last1 = X.add_review_columns(ws1, 1, len(triage_headers) + 1,
+                                 len(results), _style_head)
+    X.make_table(ws1, 1, last1, len(results), "Triage")
+    X.print_setup(ws1, 1, "PDF triage")
 
     # --- Sheet 2: pdf-metadata ---
     ws2 = wb.create_sheet("pdf-metadata")
@@ -888,8 +908,15 @@ def run_triage(pdf_paths, output_path, session=None,
                 get_column_letter(col_idx)].width = max_len + 3
 
         ws3.freeze_panes = "C2"
-        last_col = get_column_letter(len(comment_headers))
-        ws3.auto_filter.ref = f"A1:{last_col}{len(all_comments) + 1}"
+        X.make_table(ws3, 1, len(comment_headers), len(all_comments),
+                     "Comments")
+        X.print_setup(ws3, 1, "PDF triage - comments")
+
+    # v1.4.1: Triage views, How to filter, Glossary
+    _triage_views(wb, results, all_comments)
+    _triage_how_to(wb, bool(all_comments))
+    _triage_glossary(wb, bool(all_comments))
+    wb.active = 0
 
     # Save
     os.makedirs(os.path.dirname(output_path) or ".", exist_ok=True)
@@ -923,6 +950,228 @@ def run_triage(pdf_paths, output_path, session=None,
         run_state["output_path"] = output_path
 
     return processed_now, skipped, output_path, locked_unopened
+
+
+def _utc_dates(r):
+    """Created (UTC), Modified (UTC) as real dates, and the dates' timezone
+    (v1.4.1). A date without a timezone is taken as UTC, as in the
+    Timeline Analysis; an unreadable or date-only one is left blank."""
+    from pdf_forensics.graph.filters import parse_pdf_date
+    out, kinds = [], []
+    for raw in (r.get("created"), r.get("modified")):
+        if not raw:
+            out.append(None)
+            continue
+        try:
+            d = parse_pdf_date(str(raw))
+            v = (datetime.strptime(d["v"], "%Y-%m-%dT%H:%M:%S")
+                 if d["kind"] in ("utc", "no_tz") else None)
+        except Exception:
+            # never let one odd date stop the workbook (build 2026-12-21)
+            d, v = {"kind": "unreadable"}, None
+        if v is not None and v.year < 1900:
+            # Excel cannot hold a date before 1900: the raw value in
+            # Created / Modified stays; the UTC cell is left blank
+            d, v = {"kind": "before_1900"}, None
+        kinds.append(d["kind"])
+        out.append(v)
+    k = set(kinds)
+    tz = ("" if not k else
+          "explicit" if k == {"utc"} else
+          "none (assumed UTC)" if k == {"no_tz"} else
+          "unreadable" if k == {"unreadable"} else
+          "date only" if k == {"date_only"} else
+          "before 1900 (Excel cannot show it)" if k == {"before_1900"} else
+          "mixed")
+    return out[0], out[1], tz
+
+
+def _triage_views(wb, results, comments):
+    from collections import Counter
+    from pdf_forensics.reports import xlsx_help as X
+
+    def counts_by(key):
+        c = Counter((_safe_str(r.get(key)) or "(blank)") for r in results)
+        enc = Counter((_safe_str(r.get(key)) or "(blank)") for r in results
+                      if r.get("encrypted"))
+        upd = Counter((_safe_str(r.get(key)) or "(blank)") for r in results
+                      if (r.get("version_count") or 0) > 1)
+        return [[k, v, upd[k], enc[k]] for k, v in c.most_common(50)]
+
+    years = Counter()
+    for r in results:
+        d = _utc_dates(r)[0]
+        years[str(d.year) if d else "(no readable date)"] += 1
+    by_year = sorted(([k, v] for k, v in years.items()),
+                     key=lambda x: (x[0].startswith("("), x[0]))
+    enc = Counter((_safe_str(r.get("enc_status")) or
+                   ("Encrypted" if r.get("encrypted") else "Not encrypted"))
+                  for r in results)
+    current = [r for r in results if r.get("source", "Current") == "Current"]
+    facts = [
+        ["Rows (files and prior versions)", len(results)],
+        ["Submitted files (Source = Current)", len(current)],
+        ["Prior versions (Source other than Current)",
+         len(results) - len(current)],
+        ["Files with more than one %%EOF marker",
+         sum(1 for r in current if (r.get("version_count") or 0) > 1)],
+        ["Files with mixed DPI", sum(1 for r in results
+                                     if r.get("dpi_mixed") in (True, "Yes",
+                                                               "yes"))],
+        ["Encrypted", sum(1 for r in results if r.get("encrypted"))],
+        ["Comments found", len(comments)],
+    ]
+    X.add_views_sheet(wb, "Triage views \u2014 PDF triage",
+        "Counted from the pdf-triage sheet when this workbook was made. "
+        "They do not change when you filter that sheet; see How to filter "
+        "for PivotTables that do.", [
+        ("The case at a glance", None, ["Count", "Value"], facts, [46, 12]),
+        ("By producer", "What wrote the PDFs (the 50 most common).",
+         ["Producer", "Rows", "More than one %%EOF", "Encrypted"],
+         counts_by("producer"), [50, 10, 20, 12]),
+        ("By creator", "The authoring application (the 50 most common).",
+         ["Creator", "Rows", "More than one %%EOF", "Encrypted"],
+         counts_by("creator"), None),
+        ("By PDF version", "The version in the file header.",
+         ["PDF Version", "Rows", "More than one %%EOF", "Encrypted"],
+         counts_by("pdf_version"), None),
+        ("By year created (UTC)", "From the Info CreationDate; dates with "
+         "no timezone taken as UTC.", ["Year", "Rows"], by_year, None),
+        ("By encryption status", None, ["Encryption Status", "Rows"],
+         [[k, v] for k, v in enc.most_common()], None),
+    ])
+
+
+def _triage_how_to(wb, with_comments):
+    from pdf_forensics.reports import xlsx_help as X
+    basics = [b for b in X.FILTER_BASICS if b[0] != "Keep the original"]
+    X.add_text_sheet(wb, "How to filter", "How to filter the PDF triage", [
+        ("Start here", [
+            "The pdf-triage sheet has one row per file (and per prior "
+            "version, if they were checked), from a quick scan before "
+            "analysis. pdf-metadata has every metadata field of every file "
+            "as a column. Each column has a filter arrow; the Glossary "
+            "sheet explains the columns.",
+            "Re-running triage on the same output rewrites this workbook: "
+            "keep your Review and notes in a copy.",
+        ] + basics),
+        ("Recipes: common questions", [
+            ("Make a list to analyse or graph",
+             "Filter to the files you want, select the Path cells shown "
+             "(click the first, Ctrl+Shift+Down), copy, paste into a text "
+             "file, one path per line, and load it with From list "
+             "(analysis) or Documents in a list (graphs). Whole rows can be "
+             "pasted too: the first field that is an existing file is "
+             "used."),
+            ("Files edited after creation",
+             "Versions (%%EOF): Number Filters > Greater Than 1, and Source "
+             "= Current. Then analyse them with prior versions."),
+            ("Prior versions",
+             "Source: everything except Current (rows for versions "
+             "recovered from incremental updates)."),
+            ("Created within a period",
+             "Created (UTC): Date Filters > Between. Dates with no timezone "
+             "are taken as UTC (Date timezone tells which)."),
+            ("Modified long after creation",
+             "Add a column with =[@[Modified (UTC)]]-[@[Created (UTC)]] "
+             "(days) beside the table and sort it."),
+            ("One producer or creator",
+             "Producer or Creator: search in the filter list, for example "
+             "Word or Acrobat."),
+            ("Unusual PDF versions",
+             "PDF Version: look for values that do not fit the producer or "
+             "the date (the Version Anachronism report checks this after "
+             "analysis)."),
+            ("Encrypted files",
+             "Encrypted = Yes; Encryption Status says whether they were "
+             "opened and how."),
+            ("Mixed resolution",
+             "Mixed DPI = Yes (images of different resolutions in one "
+             "file, as when pages are assembled from several sources)."),
+            ("Same file twice",
+             "MD5: sort, then look for repeats (identical files under "
+             "different names or folders)."),
+            ("Info and XMP dates disagree",
+             "pdf-metadata: CreationDate: Info = XMP or ModDate: Info = XMP "
+             "= FALSE."),
+        ] + ([("Comments by person",
+               "comments sheet: Author; the Date/Time column for when.")]
+             if with_comments else [])),
+        ("PivotTables: how to make one", X.PIVOT_HOW),
+        ("PivotTable recipes", [
+            ("Producers by year",
+             "Rows: Producer. Columns: Created (UTC) grouped by Years. "
+             "Values: Count of Filename. Shows which tools made the files "
+             "when; a tool used before its release stands out."),
+            ("Folders",
+             "Type Folder in the first empty column to the right of the "
+             "table and, in the row below, =TEXTBEFORE([@Path],\"\\\",-1) "
+             "(Excel 365; the table fills it down). Then Rows: Folder, "
+             "Values: Count of Filename. Shows where the files came from, "
+             "for splitting a large case into groups."),
+            ("Edited files by producer",
+             "Filters: Versions (%%EOF) > 1 (use a Value filter or filter "
+             "the table first). Rows: Producer. Values: Count of Filename."),
+            ("Authors",
+             "Rows: Author. Values: Count of Filename. Columns: Creator. "
+             "Shows who made what with which tool."),
+            ("Your review",
+             "Rows: Review. Values: Count of Filename. Tracks the triage "
+             "decisions."),
+        ]),
+    ])
+
+
+def _triage_glossary(wb, with_comments):
+    from pdf_forensics.reports import xlsx_help as X
+    e = [
+        ("pdf-triage", "Sheet", "One row per file (and per prior version, "
+         "if checked): a quick scan before analysis."),
+        ("pdf-metadata", "Sheet", "Every metadata field of every file as a "
+         "column (Info dictionary as info:..., XMP as xmp:...)."),
+        ("Triage views", "Sheet", "Counts made when the workbook was "
+         "written; they do not follow your filters."),
+        ("Filename / Path", "pdf-triage", "The file's name and full path."),
+        ("Source", "pdf-triage", "Current (the file as found) or the label "
+         "of a prior version recovered from an incremental update."),
+        ("Size (bytes) / Pages / Images / Fonts", "pdf-triage", "Size of "
+         "the file, page count, image placements and fonts."),
+        ("Versions (%%EOF)", "pdf-triage", "Number of %%EOF markers: more "
+         "than one usually means incremental updates (later saves "
+         "appended)."),
+        ("DPI Min / DPI Max / Mixed DPI", "pdf-triage", "Lowest and highest "
+         "image resolution, and whether they differ."),
+        ("Created / Modified", "pdf-triage", "The Info dictionary's "
+         "CreationDate and ModDate exactly as written (D:YYYYMMDDHHmmSS "
+         "and an offset)."),
+        ("Created (UTC) / Modified (UTC)", "pdf-triage", "The same dates "
+         "converted to UTC as real dates, so they sort and filter as dates "
+         "(v1.4.1). Blank when unreadable or only a day."),
+        ("Date timezone", "pdf-triage", "explicit (both dates state their "
+         "offset), none (assumed UTC) (no offset: taken as UTC, so up to 14 "
+         "hours out), mixed, date only or unreadable."),
+        ("Author / Creator / Producer / Title", "pdf-triage", "Info "
+         "dictionary fields. Creator is the authoring application (for "
+         "example Word); Producer is what wrote the PDF."),
+        ("PDF Version", "pdf-triage", "The version in the file header."),
+        ("Encrypted / Encryption Status / Password", "pdf-triage", "Whether "
+         "the file is encrypted, whether it was opened and how, and which "
+         "supplied password opened it."),
+        ("Prior-Version Check", "pdf-triage", "The outcome of looking for "
+         "prior versions in the file."),
+        ("MD5", "pdf-triage", "MD5 of the file: identifies it exactly, "
+         "whatever its name."),
+        ("Review / Examiner notes", "pdf-triage", "Yours to fill in: Not "
+         "reviewed, Explained, Of concern, Needs follow-up; and notes. "
+         "Re-running triage rewrites the workbook."),
+        ("CreationDate: Info = XMP / ModDate: Info = XMP", "pdf-metadata",
+         "TRUE when the Info and XMP dates are the same moment (within 60 "
+         "seconds, in UTC), FALSE when not, blank when either is missing."),
+    ]
+    if with_comments:
+        e.append(("comments", "Sheet", "Comments and markup found in the "
+                  "files: page, type, author, dates and text."))
+    X.add_glossary(wb, e, "Columns and terms of the PDF triage workbook.")
 
 
 def _merge_rows(old_rows, new_rows, paths):

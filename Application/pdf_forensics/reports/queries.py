@@ -16,6 +16,7 @@ col_type is one of:
   - "numeric" : number, filtered by expressions (>5, >=10, <3, 5-10)
   - "date"    : ISO date string, filtered as text
   - "hash"    : hash string, displayed monospace, prefix-match filter
+  - "image"   : a data: URI thumbnail, shown as a picture, no filter
 """
 
 import re
@@ -239,6 +240,118 @@ def _query_encrypted_files(conn):
               f"document(s) by MD5: {len(opened)} opened "
               f"({_distinct(opened)} distinct), {len(locked)} not opened "
               f"({_distinct(locked)} distinct).")
+    return columns, data, notice
+
+
+def _query_removed_between_versions(conn):
+    """Images in a prior version of a document that are not in its current
+    version (1.4.0, build 2026-12-08f). Every placement in the database is
+    read, so the report covers every document, whatever any graph shows.
+    One row per document and image. "The same image" means identical image
+    data (MD5): a picture re-saved between versions counts as removed and
+    replaced."""
+    columns = [
+        {"name": "Thumbnail", "label": "Image",                "col_type": "image"},
+        {"name": "Document",  "label": "Document",             "col_type": "text"},
+        {"name": "Versions",  "label": "In prior version(s)",  "col_type": "text"},
+        {"name": "Pages",     "label": "Pages (version: page)", "col_type": "text"},
+        {"name": "Image MD5", "label": "Image MD5",            "col_type": "hash"},
+        {"name": "Format",    "label": "Format",               "col_type": "text"},
+        {"name": "Size",      "label": "Dimensions",           "col_type": "text"},
+        {"name": "Elsewhere", "label": "Other documents with this image", "col_type": "numeric"},
+        {"name": "PDF MD5",   "label": "Document MD5",         "col_type": "hash"},
+        {"name": "Path",      "label": "Path",                 "col_type": "text"},
+    ]
+    blank = {c["name"]: "" for c in columns}
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(analyses)")}
+    if "source_analysis_id" not in cols or not conn.execute(
+            "SELECT 1 FROM analyses WHERE source_analysis_id IS NOT NULL "
+            "LIMIT 1").fetchone():
+        r = dict(blank); r["Document"] = "None"
+        r["Versions"] = ("No prior versions are recorded in this database "
+                         "(analyse with prior versions extracted to produce "
+                         "this report).")
+        return columns, [r]
+    # every (document, image) placement, with the current document of its
+    # lineage and its version number (None for the current version)
+    rows = conn.execute("""
+        SELECT COALESCE(a.source_analysis_id, a.id) AS root,
+               a.version_number, idata.md5_hash, p.page_number
+        FROM images i
+        JOIN image_data idata ON idata.id = i.image_data_id
+        JOIN pages p          ON p.id = i.page_id
+        JOIN analyses a       ON a.id = p.analysis_id
+    """).fetchall()
+    current, prior, lineages = {}, {}, {}
+    for root, ver, md5, page in rows:
+        lineages.setdefault(md5, set()).add(root)
+        if ver is None:
+            current.setdefault(root, set()).add(md5)
+        else:
+            prior.setdefault((root, md5), []).append((ver, page))
+    found = [(root, md5, places) for (root, md5), places in prior.items()
+             if md5 not in current.get(root, set())]
+    if not found:
+        r = dict(blank); r["Document"] = "None"
+        r["Versions"] = ("No image in a prior version is missing from the "
+                         "current version of its document.")
+        return columns, [r], ("Checked every prior version recorded in "
+                              "this database.")
+    roots = sorted({f[0] for f in found})
+    docs = {}
+    for k in range(0, len(roots), 900):
+        part = roots[k:k + 900]
+        q = ",".join("?" * len(part))
+        for aid, name, md5, path in conn.execute(
+                f"SELECT id, pdf_filename, pdf_md5, pdf_path FROM analyses "
+                f"WHERE id IN ({q})", part):
+            docs[aid] = (name, md5, path)
+    from pdf_forensics.graph.thumbnails import make_thumbnail_data_uri
+    img_cache = {}
+
+    def _image(md5):
+        if md5 not in img_cache:
+            r = conn.execute(
+                "SELECT image_bytes, format_ext, width_px, height_px "
+                "FROM image_data WHERE md5_hash = ? AND image_bytes IS NOT "
+                "NULL LIMIT 1", (md5,)).fetchone()
+            if r is None:
+                r = conn.execute(
+                    "SELECT NULL, format_ext, width_px, height_px FROM "
+                    "image_data WHERE md5_hash = ? LIMIT 1", (md5,)).fetchone()
+            thumb = ""
+            if r and r[0]:
+                try:
+                    t = make_thumbnail_data_uri(r[0], r[1], r[2], r[3])
+                    thumb = t[0] if t else ""
+                except Exception:
+                    thumb = ""
+            img_cache[md5] = (thumb, (r[1] or "") if r else "",
+                              f"{r[2]} \u00d7 {r[3]}" if r and r[2] else "")
+        return img_cache[md5]
+
+    found.sort(key=lambda f: ((docs.get(f[0], ("",))[0] or "").lower(),
+                              f[0], f[1]))
+    data = []
+    for root, md5, places in found:
+        name, dmd5, path = docs.get(root, ("", "", ""))
+        vers = sorted({v for v, _ in places})
+        pages = "; ".join(f"v{v}: p.{pg}" for v, pg in sorted(set(places)))
+        thumb, fmt, size = _image(md5)
+        row = dict(blank)
+        row.update({"Thumbnail": thumb, "Document": name,
+                    "Versions": ", ".join(str(v) for v in vers),
+                    "Pages": pages, "Image MD5": md5, "Format": fmt,
+                    "Size": size,
+                    "Elsewhere": len(lineages.get(md5, set()) - {root}),
+                    "PDF MD5": dmd5 or "", "Path": path or ""})
+        data.append(row)
+    notice = (f"{len(found)} image(s) in {len(roots)} document(s) are in a "
+              f"prior version but not in the current version. The same "
+              f"image means identical image data (MD5): a picture re-saved "
+              f"between versions is listed as removed (and its replacement "
+              f"is new in the current version). Prior versions and current "
+              f"versions are compared as recorded in this database.")
     return columns, data, notice
 
 
@@ -565,16 +678,27 @@ def _query_timeline(conn):
         {"name": "Source", "label": "Source", "col_type": "text"},
         {"name": "Field", "label": "Field", "col_type": "text"},
         {"name": "Issue", "label": "Issue", "col_type": "text"},
+        # v1.4.1: what flagged it, how far apart the two dates are, and
+        # whether a missing timezone could explain it
+        {"name": "Check", "label": "Check", "col_type": "text"},
+        {"name": "Gap", "label": "Gap (hours)", "col_type": "numeric"},
+        {"name": "Offset", "label": "Time zone could explain",
+         "col_type": "text"},
         {"name": "Object", "label": "Object (for validation)", "col_type": "text"},
         {"name": "PDF MD5", "label": "PDF MD5", "col_type": "hash"},
     ]
+    tl_cols = ({r[1] for r in cur.execute("PRAGMA table_info(timeline_events)")}
+               if have_table else set())
+    has_checks = "check_codes" in tl_cols
 
     def rows_for(aid):
         if not have_table:
             return None, []
-        rows = cur.execute("""
+        extra = (", check_codes, gap_hours, possible_offset" if has_checks
+                 else ", NULL, NULL, NULL")
+        rows = cur.execute(f"""
             SELECT seq, revisions, category, source, field, obj_ref,
-                   raw_value, timezone, utc, status, issue
+                   raw_value, timezone, utc, status, issue{extra}
             FROM timeline_events WHERE analysis_id = ? ORDER BY seq
         """, (aid,)).fetchall()
         meta = next((r for r in rows if r[9] == "META"), None)
@@ -592,15 +716,46 @@ def _query_timeline(conn):
         return {"Filename": fname, "#": 0, "Status": status, "UTC": "",
                 "Revision": "", "Timezone": "", "Raw value": "",
                 "Category": "", "Source": "SUMMARY", "Field": "",
-                "Issue": msg, "Object": "", "PDF MD5": md5}
+                "Issue": msg, "Check": "", "Gap": "", "Offset": "",
+                "Object": "", "PDF MD5": md5}
+
+    from pdf_forensics.analysis.timeline import CHECKS as _CHECKS
+    from pdf_forensics.analysis.timeline import REVIEW_CHECKS as _REVIEW
+
+    def review_only(r):
+        """A FLAGGED row whose every check is for review only (1.4.1,
+        build 2026-12-18c): listed, but not counted in the verdict."""
+        return (r[9] == "FLAGGED" and r[11] is not None
+                and all(c in _REVIEW for c in r[11].split("; ")))
+
+    def review_note(rs):
+        n = sum(1 for r in rs if review_only(r))
+        return (f" {n} timestamp(s) flagged for review only (a photo taken "
+                f"after the document was created, before its last "
+                f"modification); these do not make the timeline "
+                f"inconsistent." if n else "")
+
+    def check_cols(st, codes, gap, offset):
+        """Check, Gap and Offset cells of a flagged timestamp."""
+        if st != "FLAGGED":
+            return "", "", ""
+        if codes is None:
+            return ("not recorded (analysed before v1.4.1)", "", "")
+        names = "; ".join(_CHECKS.get(c, c) for c in codes.split("; "))
+        g = "" if gap is None else round(float(gap), 2)
+        o = "" if offset is None else ("Yes" if offset else "No")
+        return names, g, o
 
     def row(fname, md5, parent_id, r, seq=None):
-        (s_, revisions, cat, src, field, obj, raw, tz, utc, st, issue) = r
+        (s_, revisions, cat, src, field, obj, raw, tz, utc, st, issue,
+         codes, gap, offset) = r
+        ck, g, o = check_cols(st, codes, gap, offset)
         return {"Filename": fname, "#": seq if seq is not None else s_,
                 "Status": st, "UTC": utc or "",
                 "Revision": rev_label(parent_id, revisions),
                 "Timezone": tz, "Raw value": raw or "", "Category": cat,
                 "Source": src, "Field": field, "Issue": issue or "",
+                "Check": ck, "Gap": g, "Offset": o,
                 "Object": obj or "", "PDF MD5": md5}
 
     def notes(rows):
@@ -626,14 +781,15 @@ def _query_timeline(conn):
                     f"recorded for revision {vnum} (it could not be opened, "
                     f"or the parent was analysed before version 1.1.0)."))
                 continue
-            flagged = [r for r in mine if r[9] == "FLAGGED"]
+            flagged = [r for r in mine if r[9] == "FLAGGED"
+                       and not review_only(r)]
             st = "INCONSISTENT" if flagged else "CONSISTENT"
             msg = (f"Prior version {vnum} of {pname} (revision {vnum} in "
                    f"its timeline): {len(mine)} timestamp(s), checked "
                    f"within the parent's timeline; "
                    + (f"{len(flagged)} flagged." if flagged
                       else "all in chronological order.")
-                   + notes(mine)
+                   + review_note(mine) + notes(mine)
                    + " The parent's section shows the full timeline.")
             data.append(summary(fname, md5, st, msg))
             for k, r in enumerate(mine, 1):
@@ -646,7 +802,8 @@ def _query_timeline(conn):
                 "analysed before version 1.1.0 have none; re-analyse to "
                 "build it."))
             continue
-        flagged = [r for r in rows if r[9] == "FLAGGED"]
+        flagged = [r for r in rows if r[9] == "FLAGGED"
+                   and not review_only(r)]
         unparse = sum(1 for r in rows if r[9] == "UNPARSEABLE")
         revs = [x.strip() for x in (meta[1] if meta else "").split(",") if x.strip()]
         cover = (f" across {len(revs)} revision(s): "
@@ -660,7 +817,7 @@ def _query_timeline(conn):
             st = "CONSISTENT"
             msg = (f"All {len(rows) - unparse} timestamp(s) are in "
                    f"chronological order{cover}")
-        msg += notes(rows)
+        msg += review_note(rows) + notes(rows)
         if meta and meta[10]:
             msg += " " + " ".join(n.rstrip(".") + "." for n in meta[10].split("\n"))
         data.append(summary(fname, md5, st, msg))
@@ -1210,6 +1367,22 @@ REPORTS = [
     # 14. Document Comments
     # -----------------------------------------------------------------
     {
+        "id": "removed_between_versions",
+        "name": "Images Removed Between Versions",
+        "description":
+            "Images found in a prior version of a document (an earlier "
+            "revision kept inside the file) that are not in its current "
+            "version: an image removed or replaced in a later edit. One "
+            "row per document and image, with a thumbnail, the prior "
+            "versions and pages it appears on, and how many other "
+            "documents contain it. Covers every document in the database, "
+            "whether or not it appears in a graph. Compared by image data "
+            "(MD5).",
+        "query_fn": _query_removed_between_versions,
+        "sticky_cols": 0,
+    },
+
+    {
         "id": "encrypted_files",
         "name": "Encrypted Files",
         "description":
@@ -1388,8 +1561,9 @@ REPORTS = [
             "timezone are assumed to be UTC, so an ordering problem "
             "involving one of them may reflect an unknown local offset (up "
             "to 14 hours). Each document starts with a SUMMARY row: "
-            "CONSISTENT when every timestamp is in order, INCONSISTENT when "
-            "any is not, with the revisions examined. Each prior version "
+            "CONSISTENT when every timestamp is in order (or flagged for "
+            "review only), INCONSISTENT when any is not, with the revisions "
+            "examined. Each prior version "
             "also has its own section listing the timestamps of its "
             "revision, as checked within its parent's timeline. Rows marked FLAGGED break an expected order: a "
             "modified date before its created date; a creation date changed "
@@ -1400,8 +1574,11 @@ REPORTS = [
             "that added it was saved; a revision saved after a signature but "
             "dated before it; a photograph taken after the document's last "
             "modification; a date in the future, or before the PDF format "
-            "existed (1993). Comparisons between different sources allow 60 "
-            "seconds. Inconsistencies add to the document risk score "
+            "existed (1993). A photograph taken after the document was "
+            "created but not after its last modification is flagged for "
+            "review only: it does not make the timeline inconsistent or add "
+            "to the risk score. Comparisons between different sources allow "
+            "60 seconds. Inconsistencies add to the document risk score "
             "(TIMELINE_INCONSISTENT).",
         "query_fn": _query_timeline,
         "sticky_cols": 1,
@@ -1727,6 +1904,7 @@ REPORT_GROUPS = [
         "dpi_analysis",
     ]),
     ("Image Analysis", [
+        "removed_between_versions",
         "high_risk",
         "offpage",
         "stamp_reuse",

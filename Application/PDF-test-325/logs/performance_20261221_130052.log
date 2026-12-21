@@ -1,0 +1,16 @@
+========================================================================
+PDF Forensics Suite performance log
+Contains no case number, file names or paths; files are identified by MD5.
+========================================================================
+Started:        2026-12-21 13:01:02 (local time)
+Application:    v1.4.1 (build 2026-12-21g), schema 11
+OS:             Windows-11-10.0.26300-SP0
+Machine:        AMD64; processor: Intel64 Family 6 Model 85 Stepping 7, GenuineIntel
+Logical CPUs:   36
+RAM:            127.7 GB
+Python:         3.14.7 (CPython, 64-bit)
+Libraries:      PyMuPDF 2.2, pikepdf 10.18.3, qpdf 12.4.2, Pillow 13.0.0, openpyxl 3.1.5, networkx 3.7, psutil 7.2.2
+Window:         Tcl/Tk 9.0.4 (threads)
+Case folder:    on a local fixed drive, 59.4 GB free
+Memory at start: 160.3 MB
+

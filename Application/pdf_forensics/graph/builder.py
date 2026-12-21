@@ -48,7 +48,14 @@ def risk_color(score):
     }[tier]
 
 
-def build_graph(rows, thumbnails):
+def _pages_text(pages, limit=4):
+    """'p.3' or 'p.3, 7, 12' or 'p.3, 7, 12, 15 +4' for a link label."""
+    ps = sorted(pages)
+    s = "p." + ", ".join(str(p) for p in ps[:limit])
+    return s + (f" +{len(ps) - limit}" if len(ps) > limit else "")
+
+
+def build_graph(rows, thumbnails, show_pages=False):
     """
     Build a NetworkX graph from duplicate image rows.
 
@@ -67,8 +74,15 @@ def build_graph(rows, thumbnails):
     prior-version document nodes use a muted colour) so version content
     is visually separable - including the useful case of an image
     present in a prior version but absent from the current one.
+
+    show_pages (1.4.0, build 2026-12-09): False (the default) links each
+    document straight to its images, one link per document and image
+    labelled with the page numbers ("p.3, 7, 12"); page nodes were 52-81%
+    of the nodes of measured graphs. True gives the 1.3.0 layout, a node
+    per page between document and image.
     """
     G = nx.Graph()
+    direct = {}                          # (doc, image) -> pages, labels
 
     md5_doc_count = defaultdict(set)     # analysis_ids using the image
     md5_lineages = defaultdict(set)      # distinct lineage roots
@@ -115,7 +129,7 @@ def build_graph(rows, thumbnails):
                 version_number=version_number,
             )
 
-        if not G.has_node(page_node):
+        if show_pages and not G.has_node(page_node):
             G.add_node(
                 page_node,
                 label=f"p.{page_number}",
@@ -192,12 +206,32 @@ def build_graph(rows, thumbnails):
             edge_title += (f" (prior version "
                            f"{analysis_version[analysis_id]})")
 
-        G.add_edge(doc_node, page_node, dashes=bool(edge_is_version))
-        G.add_edge(
-            page_node, image_node,
-            title=edge_title,
-            dashes=bool(edge_is_version),
-        )
+        if show_pages:
+            G.add_edge(doc_node, page_node, dashes=bool(edge_is_version))
+            G.add_edge(
+                page_node, image_node,
+                title=edge_title,
+                dashes=bool(edge_is_version),
+            )
+        else:
+            link = direct.setdefault((doc_node, image_node), {
+                "pages": set(), "labels": set(),
+                "version": analysis_version.get(analysis_id)})
+            link["pages"].add(page_number)
+            link["labels"].add(image_label)
+
+    for (doc_node, image_node), link in direct.items():
+        pages = sorted(p for p in link["pages"] if p is not None)
+        title = (f"{', '.join(sorted(l for l in link['labels'] if l))} "
+                 f"on page{'s' if len(pages) > 1 else ''} "
+                 f"{', '.join(str(p) for p in pages)}").strip()
+        if link["version"] is not None:
+            title += f" (prior version {link['version']})"
+        G.add_edge(doc_node, image_node, title=title,
+                   label=_pages_text(pages),
+                   pages=pages,
+                   font={"size": 10, "color": "#8FD3B8", "strokeWidth": 0},
+                   dashes=link["version"] is not None)
 
     return G
 
@@ -293,6 +327,11 @@ def build_document_metadata(rows):
                 "is_version": version_number is not None,
                 "version_number": version_number,
                 "lineage_root": lineage_root,
+                # the current document of the lineage, whether or not
+                # versions are grouped (build 2026-12-09d)
+                "family": (row[11] if version_number is not None
+                           and len(row) > 11 and row[11] is not None
+                           else analysis_id),
             }
 
     for aid in meta:

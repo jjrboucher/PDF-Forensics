@@ -37,6 +37,7 @@ class LiveLines:
         self.items = {}                 # key -> state
         self.lock = threading.Lock()
         self._after = None
+        self._stopped = False
         self._n = 0
         self.t0 = time.monotonic()
 
@@ -85,13 +86,19 @@ class LiveLines:
     def start(self):
         self.t0 = time.monotonic()
         self._redraw()
-        self._schedule()
+        if not self._stopped:       # a run can end before start() is run
+            self._schedule()
 
     def stop(self, wait=False):
         """Stop the timer and draw the final state on the Tk thread. With
         wait=True (only from another thread), return once it is drawn, so
         lines logged afterwards come below it."""
         import threading
+        # Build 2026-12-08c: stop() comes from the run's thread while the
+        # timer runs on the Tk thread; a tick in progress used to schedule
+        # the next one after the cancel, so the clock (and the status bar)
+        # kept going after the run, on every screen. The flag ends it.
+        self._stopped = True
         if self._after is not None:
             try:
                 self.root.after_cancel(self._after)
@@ -115,12 +122,18 @@ class LiveLines:
             drawn.wait(5)
 
     def _schedule(self):
+        if self._stopped:
+            self._after = None
+            return
         try:
             self._after = self.root.after(self.interval, self._tick)
         except Exception:
             self._after = None
 
     def _tick(self):
+        if self._stopped:
+            self._after = None
+            return
         self._redraw()
         if self.on_tick:
             try:

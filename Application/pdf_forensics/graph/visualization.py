@@ -32,6 +32,8 @@ class _IdList(list):
         return x in self._set
 
 
+from pdf_forensics.graph import coverage as _cov
+
 def _fast_from_nx(net, G):
     """pyvis's own from_nx (same node and link records, same order), with
     its two slow checks removed (build 2026-11-19d):
@@ -197,15 +199,42 @@ SCOPE_INFO = {
 }
 
 
+def selection_text(selection):
+    """The sentence a graph of a chosen list carries in its header tooltip
+    and report cover (1.4.0), or "" for a graph of the whole case."""
+    if not selection:
+        return ""
+    s = (f"Documents: a chosen list, {selection.get('list_name', '')} "
+         f"(MD5 {selection.get('list_md5', '')}): "
+         f"{selection.get('documents', 0)} of the case's "
+         f"{selection.get('case_documents', 0)} documents")
+    if selection.get("versions"):
+        s += f", with {selection['versions']} prior version(s)"
+    s += ("; reuse is counted among these documents only")
+    left = []
+    if selection.get("not_analysed"):
+        left.append(f"{selection['not_analysed']} listed file(s) were not "
+                    f"analysed")
+    if selection.get("not_in_case"):
+        left.append(f"{selection['not_in_case']} listed path(s) are not in "
+                    f"this case")
+    if left:
+        s += "; " + " and ".join(left)
+    return s + "."
+
+
 def visualize_graph(G, image_meta, thumbnails, db_path,
                     doc_meta=None,
                     output_path="image_relationship_graph.html",
                     case_number=None,
                     scope=None, group_versions=True,
-                    progress=None, timings=None):
+                    progress=None, timings=None, selection=None,
+                    coverage=None, facets=None, image_files=None,
+                    image_files_note=None, wide=None, group=None):
     """progress(stage, info) and timings (a dict of seconds per stage),
     both optional, are for the Generation Log and the performance log
-    (1.3.0, build 2026-11-19b)."""
+    (1.3.0, build 2026-11-19b). selection (1.4.0) describes the list of
+    documents the graph covers, or None for the whole case."""
     import time as _t
     _t0 = [_t.perf_counter()]
 
@@ -292,7 +321,7 @@ def visualize_graph(G, image_meta, thumbnails, db_path,
         "hover": true,
         "tooltipDelay": 150,
         "navigationButtons": true,
-        "keyboard": true
+        "keyboard": {"enabled": true, "bindToWindow": false}
       }
     }
     """)
@@ -337,7 +366,11 @@ def visualize_graph(G, image_meta, thumbnails, db_path,
     inject_custom_ui(output_path, image_meta, thumbnails, db_path,
                      doc_meta=doc_meta or {}, case_number=case_number,
                      scope=scope, generated_at=generated_at,
-                     graph_stats=graph_stats)
+                     graph_stats=graph_stats, selection=selection,
+                     coverage=coverage, facets=facets,
+                     image_files=image_files,
+                     image_files_note=image_files_note, wide=wide,
+                     group=group)
     _stage("t_custom_ui")
 
     return os.path.abspath(output_path)
@@ -345,7 +378,10 @@ def visualize_graph(G, image_meta, thumbnails, db_path,
 
 def inject_custom_ui(html_path, image_meta, thumbnails, db_path,
                      doc_meta=None, case_number=None,
-                     scope=None, generated_at=None, graph_stats=None):
+                     scope=None, generated_at=None, graph_stats=None,
+                     selection=None, coverage=None, facets=None,
+                     image_files=None, image_files_note=None, wide=None,
+                     group=None):
     """
     Inject CSS, HTML panel, and JavaScript into the pyvis-generated
     HTML for right-click exclude, freeze physics after stabilization,
@@ -379,6 +415,8 @@ def inject_custom_ui(html_path, image_meta, thumbnails, db_path,
             "risk_score":   m.get("risk_score", 0),
             "risk_tier":    m.get("risk_tier", "low"),
             "is_cross_doc": m.get("is_cross_doc", False),
+            "is_version_reuse": m.get("is_version_reuse", False),
+            "removed_later": m.get("removed_later") or [],
             "findings":     m.get("findings", []),
         }
     meta_json = json.dumps(js_meta)
@@ -416,6 +454,11 @@ def inject_custom_ui(html_path, image_meta, thumbnails, db_path,
         "version_reuse_images": _stats.get("version_reuse_images", ""),
         "version_documents":    _stats.get("version_documents", ""),
         "group_versions":       _stats.get("group_versions", True),
+        "selection":     selection or None,
+        "selection_text": selection_text(selection),
+        "coverage_text": _cov.summary_text(coverage),
+        "group": ({"n": group.get("n"), "of": group.get("of"),
+                   "label": group.get("label")} if group else None),
     }
     branding_json = json.dumps(branding_payload)
 
@@ -427,6 +470,9 @@ def inject_custom_ui(html_path, image_meta, thumbnails, db_path,
         color: #F0F0F0; font-size: 11px; letter-spacing: 0.5px;
         vertical-align: middle; cursor: help;
       }
+      #toolbar a.group-badge { border-color: #7FB2FF; cursor: pointer;
+        text-decoration: none; }
+      #toolbar a.group-badge:hover { background: #1E2A3A; }
       body { margin: 0; background: #1B1B1B; overflow: hidden; }
       #toolbar {
         position: fixed; top: 0; left: 0; right: 0; height: 48px;
@@ -664,6 +710,33 @@ def inject_custom_ui(html_path, image_meta, thumbnails, db_path,
             + ". Generated " + _attr_esc(generated_at or "unknown")
             + '.">' + _attr_esc(_scope_label) + "</span>")
 
+    if selection:
+        _scope_suffix += (
+            ' <span class="scope-badge" title="'
+            + _attr_esc(selection_text(selection)) + '">List: '
+            + _attr_esc(selection.get("list_name", "")) + "</span>")
+
+    # images left out as widely shared (build 2026-12-10)
+    from pdf_forensics.graph import wide_ui as _wide_ui
+    _scope_suffix += _wide_ui.badge_html(wide)
+    # one graph of a grouped set (build 2026-12-10b): a link to the index
+    if group:
+        # Build 2026-12-21h (user report): the index opens in a new tab,
+        # so this graph keeps its filters, exclusions and report images.
+        _gtip = ("Documents linked by shared images. Click for the index "
+                 "of all groups, where any document can be found by name "
+                 "or path.") if not group.get("singles") else (
+                 "Documents that share no image with another document. "
+                 "Click for the index of all groups.")
+        _gtip += (" The index opens in a new tab; this graph stays open "
+                  "as it is.")
+        _scope_suffix += (
+            ' <a class="scope-badge group-badge" id="group-badge" '
+            'target="_blank" rel="noopener" href="'
+            + _attr_esc(group.get("index") or "") + '" title="'
+            + _attr_esc(_gtip) + '">' + _attr_esc(group.get("label") or "")
+            + " · index</a>")
+
     toolbar_html = f"""
     <div id="toolbar">
       <div class="title">{logo_html}<span class="accent">PDF</span> FORENSICS — Image Graph{_scope_suffix}</div>
@@ -679,7 +752,7 @@ def inject_custom_ui(html_path, image_meta, thumbnails, db_path,
       <button id="exclude-all-btn">Exclude all images</button>
       <button id="include-all-btn">Include all images</button>
       <button id="fit-btn">Fit to screen</button>
-      <button id="physics-btn">Restart layout</button>
+      <button id="physics-btn">Reset layout</button>
       <button id="report-btn">
         Report <span class="count" id="report-count">0</span>
       </button>
@@ -707,6 +780,7 @@ def inject_custom_ui(html_path, image_meta, thumbnails, db_path,
       <div class="menu-item" id="menu-exclude">Exclude this image</div>
       <div class="menu-item" id="menu-toggle-report">Add to report</div>
       <div class="menu-item menu-doc-only" id="menu-exclude-doc">Exclude this document</div>
+      <div class="menu-item menu-doc-only" id="menu-exclude-family">Exclude this document and all its versions</div>
     </div>
     <div id="legend-menu">
       <div class="menu-item" id="legend-exclude-tier">Exclude all</div>
@@ -847,6 +921,19 @@ def inject_custom_ui(html_path, image_meta, thumbnails, db_path,
         + " — " + risk + "/100";
       root.appendChild(riskBadge);
 
+      // Removed later (build 2026-12-08f)
+      if (meta.removed_later && meta.removed_later.length) {{
+        const rl = document.createElement("div");
+        rl.style.border = "1px solid #F2C94C";
+        rl.style.color = "#F2C94C";
+        rl.style.padding = "4px 8px";
+        rl.style.margin = "0 0 6px";
+        rl.textContent = "Removed later: in " + meta.removed_later.map(
+          w => "prior version " + w.versions.join(", ") + " of " + w.doc
+        ).join("; ") + ", not in the current version.";
+        root.appendChild(rl);
+      }}
+
       if (isCrossDoc) {{
         const warn = document.createElement("div");
         warn.style.color = "#FA0F00";
@@ -912,7 +999,7 @@ def inject_custom_ui(html_path, image_meta, thumbnails, db_path,
       return root;
     }}
 
-    function makeDocTooltip(pdfFilename) {{
+    function makeDocTooltip(pdfFilename, nodeId) {{
       const root = document.createElement("div");
       root.style.color = "#F0F0F0";
       root.style.fontFamily = "Segoe UI, sans-serif";
@@ -922,6 +1009,50 @@ def inject_custom_ui(html_path, image_meta, thumbnails, db_path,
       root.appendChild(b);
       root.appendChild(document.createElement("br"));
       root.appendChild(document.createTextNode(pdfFilename));
+      // dates (UTC and as recorded) and authorship (build 2026-12-10e)
+      const aid = nodeId ? String(nodeId).replace(/^doc_/, "") : null;
+      const m = aid && typeof DOC_META !== "undefined" ? DOC_META[aid] : null;
+      const f = aid && typeof DOC_FACETS !== "undefined" ? DOC_FACETS[aid]
+                                                         : null;
+      const line = (label, text, dim) => {{
+        const d = document.createElement("div");
+        d.style.marginTop = "2px";
+        if (dim) d.style.color = "#A8A8A8";
+        const l = document.createElement("span");
+        l.style.color = "#A8A8A8";
+        l.textContent = label ? label + ": " : "";
+        d.appendChild(l);
+        d.appendChild(document.createTextNode(text));
+        root.appendChild(d);
+      }};
+      if (m && m.is_version) line("", `prior version ${{m.version_number}}`, true);
+      const cov = (typeof COVERAGE !== "undefined" && COVERAGE.graphed) || [];
+      const ce = aid ? cov.find(e => String(e.id) === aid) : null;
+      if (ce && ce.path) line("", ce.path, true);
+      if (!f) return root;
+      const dt = d => d.kind === "utc" ? `${{d.v.replace("T", " ")}} UTC`
+        : d.kind === "no_tz" ? `${{d.v.replace("T", " ")}} (no time zone)`
+        : d.kind === "date_only" ? `${{d.v}} (date only)`
+        : `unreadable (${{d.why || "?"}})`;
+      [["created", "Created"], ["modified", "Modified"]].forEach(([k, lab]) => {{
+        const vals = f[k] || [];
+        if (!vals.length) {{ line(lab, "no date", true); return; }}
+        vals.slice(0, 3).forEach(d => line(`${{lab}} (${{d.src}})`,
+          `${{dt(d)}} — recorded ${{d.rec}}`));
+      }});
+      // PDF version in effect and each declaration (build 2026-12-10f)
+      const pv = f.versions || {{}};
+      const decl = [["header", "header"], ["catalog", "Catalog /Version"],
+                    ["xmp", "XMP"]].filter(([k]) => pv[k])
+        .map(([k, lab]) => `${{lab}} ${{pv[k]}}`).join("; ");
+      line("PDF version", (f.pdfver && f.pdfver[0])
+        ? `${{f.pdfver[0]}} in effect` + (decl ? ` (${{decl}})` : "")
+        : (decl || "not recorded"), !(f.pdfver && f.pdfver[0]));
+      [["author", "Author"], ["producer", "Producer"],
+       ["creator", "Creator"]].forEach(([k, lab]) => {{
+        const v = (f[k] || []).filter(x => x);
+        line(lab, v.length ? v.slice(0, 3).join("; ") : "(blank)", !v.length);
+      }});
       return root;
     }}
 
@@ -950,7 +1081,7 @@ def inject_custom_ui(html_path, image_meta, thumbnails, db_path,
           if (orig.pdf_filename) {{
             nodes.update({{
               id: node.id,
-              title: makeDocTooltip(orig.pdf_filename)
+              title: makeDocTooltip(orig.pdf_filename, node.id)
             }});
           }}
         }} else if (node.id.startsWith("page_")) {{
@@ -968,15 +1099,183 @@ def inject_custom_ui(html_path, image_meta, thumbnails, db_path,
     // -----------------------------------------------------------------
     // Exclude / include logic
     // -----------------------------------------------------------------
-    function excludeImage(nodeId) {{
+    // Original links by node (build 2026-12-09b): restoring used to scan
+    // every original link for every image restored, and again for every
+    // page, which froze large graphs for minutes on bulk include.
+    function origEdgesOf(id) {{
+      if (!window._ORIG_ADJ || window._ORIG_ADJ_SRC !== window.ORIGINAL_EDGES) {{
+        const m = new Map();
+        (window.ORIGINAL_EDGES || []).forEach(e => {{
+          [e.from, e.to].forEach(k => {{
+            if (!m.has(k)) m.set(k, []);
+            m.get(k).push(e);
+          }});
+        }});
+        window._ORIG_ADJ = m;
+        window._ORIG_ADJ_SRC = window.ORIGINAL_EDGES;
+      }}
+      return window._ORIG_ADJ.get(id) || [];
+    }}
+
+    function readdEdgesOf(ids) {{
+      const add = [], seen = new Set();
+      ids.forEach(id => origEdgesOf(id).forEach(e => {{
+        if (!seen.has(e.id) && nodes.get(e.from) && nodes.get(e.to)
+            && !edges.get(e.id)) {{
+          seen.add(e.id);
+          add.push(e);
+        }}
+      }}));
+      if (add.length) edges.add(add);
+    }}
+
+    // -----------------------------------------------------------------
+    // Batches (build 2026-12-09c). The graph library redraws and
+    // re-indexes the whole network on every add or remove; one call per
+    // image froze graphs of thousands of nodes for minutes. Bulk actions
+    // now remove, or add, all their nodes and links in one call.
+    // -----------------------------------------------------------------
+    function _isStr(id) {{ return typeof id === "string"; }}
+
+    // A document's family: its current version and its prior versions
+    // (build 2026-12-09d).
+    function familyOf(aid) {{
+      const m = DOC_META[aid] || DOC_META[String(aid)];
+      if (!m) return [String(aid)];
+      const root = String(m.family != null ? m.family : aid);
+      return Object.keys(DOC_META).filter(k =>
+        String(DOC_META[k].family != null ? DOC_META[k].family : k) === root);
+    }}
+    function familyInGraph(aid) {{
+      return familyOf(aid).filter(k => nodes.get("doc_" + k));
+    }}
+    function restoreFamily(aid) {{
+      const back = familyOf(aid).filter(k => excludedDocuments.has(String(k)));
+      batchDataSets(() => back.forEach(k => restoreDocument(String(k), {{
+        skipPanelUpdate: true, skipRelayout: true }})));
+      updateExcludedPanel();
+      if (back.length) relayoutNewNodes();
+    }}
+
+    // Exclude many images at once: the images, then pages left with no
+    // image, then documents left with no page or image.
+    function excludeImagesBatch(md5s) {{
+      const gone = new Set();
+      const touched = new Set();
+      md5s.forEach(md5 => {{
+        excludedImages.add(md5);
+        const id = "img_" + md5;
+        if (!nodes.get(id)) return;
+        gone.add(id);
+        network.getConnectedNodes(id).forEach(n => touched.add(n));
+      }});
+      _removeOrphans(gone, touched);
+    }}
+
+    // Exclude many documents at once: the documents and their pages, then
+    // images left with no page or document.
+    function excludeDocumentsBatch(docIds) {{
+      const gone = new Set();
+      const touched = new Set();
+      docIds.forEach(id => {{
+        if (!nodes.get(id)) return;
+        excludedDocuments.add(analysisIdFromNodeId(id));
+        gone.add(id);
+        network.getConnectedNodes(id).forEach(n => {{
+          if (_isStr(n) && n.startsWith("page_")) {{
+            gone.add(n);
+            network.getConnectedNodes(n).forEach(m => touched.add(m));
+          }} else {{
+            touched.add(n);
+          }}
+        }});
+      }});
+      _removeOrphans(gone, touched);
+    }}
+
+    function _removeOrphans(gone, touched) {{
+      const alive = id => !gone.has(id) && nodes.get(id);
+      const left = (id, kinds) => network.getConnectedNodes(id).some(
+        n => _isStr(n) && alive(n) && kinds.some(k => n.startsWith(k)));
+      // pages, then documents and images, until nothing more goes
+      let changed = true;
+      while (changed) {{
+        changed = false;
+        Array.from(touched).forEach(id => {{
+          if (!_isStr(id) || gone.has(id) || !nodes.get(id)) return;
+          let orphan = false;
+          if (id.startsWith("page_")) orphan = !left(id, ["img_"]);
+          else if (id.startsWith("doc_")) orphan = !left(id, ["img_", "page_"]);
+          else if (id.startsWith("img_")) orphan = !left(id, ["page_", "doc_"]);
+          if (orphan) {{
+            gone.add(id);
+            network.getConnectedNodes(id).forEach(n => touched.add(n));
+            changed = true;
+          }}
+        }});
+      }}
+      if (gone.size) nodes.remove(Array.from(gone));
+    }}
+
+    // Run fn with node and link additions collected, then add them in one
+    // call each. Inside fn, nodes.get and edges.get see what was added.
+    function batchDataSets(fn) {{
+      const pn = new Map(), pe = new Map();
+      const nGet = nodes.get.bind(nodes), eGet = edges.get.bind(edges);
+      const nAdd = nodes.add.bind(nodes), eAdd = edges.add.bind(edges);
+      const one = id => typeof id === "string" || typeof id === "number";
+      nodes.get = (id, ...r) => (one(id) && pn.has(id)) ? pn.get(id)
+                                                        : nGet(id, ...r);
+      edges.get = (id, ...r) => (one(id) && pe.has(id)) ? pe.get(id)
+                                                        : eGet(id, ...r);
+      nodes.add = x => {{ (Array.isArray(x) ? x : [x]).forEach(
+        n => pn.set(n.id, n)); return []; }};
+      // positions of the nodes already drawn, read once for the batch
+      const gp = network.getPositions.bind(network);
+      let posCache = null;
+      network.getPositions = (...a) => a.length ? gp(...a)
+                                                : (posCache || (posCache = gp()));
+      edges.add = x => {{ (Array.isArray(x) ? x : [x]).forEach(
+        e => pe.set(e.id, e)); return []; }};
+      try {{
+        fn();
+      }} finally {{
+        delete nodes.get; delete edges.get;
+        delete nodes.add; delete edges.add;
+        delete network.getPositions;
+        if (typeof nodes.get !== "function") {{
+          nodes.get = nGet; edges.get = eGet;
+          nodes.add = nAdd; edges.add = eAdd;
+        }}
+        if (typeof network.getPositions !== "function") {{
+          network.getPositions = gp;
+        }}
+        if (pn.size) nAdd(Array.from(pn.values()));
+        if (pe.size) eAdd(Array.from(pe.values()).filter(
+          e => nGet(e.from) && nGet(e.to)));
+      }}
+    }}
+
+    function excludeImage(nodeId, opts) {{
       if (!nodeIsImage(nodeId)) return;
       const md5 = md5FromNodeId(nodeId);
       excludedImages.add(md5);
 
       const connectedPages = network.getConnectedNodes(nodeId)
         .filter(id => typeof id === "string" && id.startsWith("page_"));
+      // documents linked straight to the image (pages not shown as
+      // nodes, build 2026-12-09)
+      const connectedDocs = network.getConnectedNodes(nodeId)
+        .filter(id => typeof id === "string" && id.startsWith("doc_"));
 
       nodes.remove(nodeId);
+
+      connectedDocs.forEach(docId => {{
+        const left = network.getConnectedNodes(docId)
+          .filter(id => typeof id === "string"
+                  && (id.startsWith("img_") || id.startsWith("page_")));
+        if (left.length === 0) nodes.remove(docId);
+      }});
 
       connectedPages.forEach(pageId => {{
         const remaining = network.getConnectedNodes(pageId)
@@ -995,7 +1294,7 @@ def inject_custom_ui(html_path, image_meta, thumbnails, db_path,
         }}
       }});
 
-      updateExcludedPanel();
+      if (!(opts && opts.skipPanelUpdate)) updateExcludedPanel();
     }}
 
     function excludeAllImages() {{
@@ -1014,14 +1313,14 @@ def inject_custom_ui(html_path, image_meta, thumbnails, db_path,
     }}
 
     function includeAllImages() {{
-      Object.keys(IMAGE_META).forEach(md5 => {{
+      batchDataSets(() => Object.keys(IMAGE_META).forEach(md5 => {{
         if (excludedImages.has(md5)) {{
           restoreImage(md5, {{
             skipPanelUpdate: true,
             skipRelayout: true,
           }});
         }}
-      }});
+      }}));
       updateExcludedPanel();
       relayoutNewNodes();
     }}
@@ -1040,14 +1339,7 @@ def inject_custom_ui(html_path, image_meta, thumbnails, db_path,
         }}
       }});
       // Remove from graph
-      toExclude.forEach(md5 => {{
-        const nodeId = "img_" + md5;
-        if (nodes.get(nodeId)) {{
-          excludeImage(nodeId);
-        }} else {{
-          excludedImages.add(md5);
-        }}
-      }});
+      excludeImagesBatch(toExclude);
       updateExcludedPanel();
     }}
 
@@ -1060,9 +1352,9 @@ def inject_custom_ui(html_path, image_meta, thumbnails, db_path,
           toInclude.push(md5);
         }}
       }});
-      toInclude.forEach(md5 => {{
+      batchDataSets(() => toInclude.forEach(md5 => {{
         restoreImage(md5, {{ skipPanelUpdate: true, skipRelayout: true }});
-      }});
+      }}));
       updateExcludedPanel();
       if (toInclude.length > 0) relayoutNewNodes();
     }}
@@ -1076,9 +1368,9 @@ def inject_custom_ui(html_path, image_meta, thumbnails, db_path,
           toInclude.push(md5);
         }}
       }});
-      toInclude.forEach(md5 => {{
+      batchDataSets(() => toInclude.forEach(md5 => {{
         restoreImage(md5, {{ skipPanelUpdate: true, skipRelayout: true }});
-      }});
+      }}));
       updateExcludedPanel();
       if (toInclude.length > 0) relayoutNewNodes();
     }}
@@ -1092,21 +1384,14 @@ def inject_custom_ui(html_path, image_meta, thumbnails, db_path,
           toExclude.push(md5);
         }}
       }});
-      toExclude.forEach(md5 => {{
-        const nodeId = "img_" + md5;
-        if (nodes.get(nodeId)) {{
-          excludeImage(nodeId);
-        }} else {{
-          excludedImages.add(md5);
-        }}
-      }});
+      excludeImagesBatch(toExclude);
       updateExcludedPanel();
     }}
 
     // -----------------------------------------------------------------
     // Document exclusion
     // -----------------------------------------------------------------
-    function excludeDocument(nodeId) {{
+    function excludeDocument(nodeId, opts) {{
       if (!nodeIsDocument(nodeId)) return;
       const aid = analysisIdFromNodeId(nodeId);
       excludedDocuments.add(aid);
@@ -1114,12 +1399,14 @@ def inject_custom_ui(html_path, image_meta, thumbnails, db_path,
       // Find all pages connected to this doc
       const connectedPages = network.getConnectedNodes(nodeId)
         .filter(id => typeof id === "string" && id.startsWith("page_"));
+      const directImages = network.getConnectedNodes(nodeId)
+        .filter(id => typeof id === "string" && id.startsWith("img_"));
 
       nodes.remove(nodeId);
 
       // For each page, remove it and check if any of its images
       // become orphaned (no other pages reference them)
-      const imagesToCheck = new Set();
+      const imagesToCheck = new Set(directImages);
       connectedPages.forEach(pageId => {{
         const imgs = network.getConnectedNodes(pageId)
           .filter(id => typeof id === "string" && id.startsWith("img_"));
@@ -1127,10 +1414,12 @@ def inject_custom_ui(html_path, image_meta, thumbnails, db_path,
         nodes.remove(pageId);
       }});
 
-      // Remove image nodes that no longer have any page connections
+      // Remove image nodes that no longer have any page (or, without
+      // page nodes, document) connections
       imagesToCheck.forEach(imgId => {{
         const remaining = network.getConnectedNodes(imgId)
-          .filter(id => typeof id === "string" && id.startsWith("page_"));
+          .filter(id => typeof id === "string"
+                  && (id.startsWith("page_") || id.startsWith("doc_")));
         if (remaining.length === 0) {{
           nodes.remove(imgId);
           // Note: we do NOT add to excludedImages — the image is
@@ -1139,7 +1428,7 @@ def inject_custom_ui(html_path, image_meta, thumbnails, db_path,
         }}
       }});
 
-      updateExcludedPanel();
+      if (!(opts && opts.skipPanelUpdate)) updateExcludedPanel();
     }}
 
     function restoreDocument(analysisId, opts) {{
@@ -1166,7 +1455,7 @@ def inject_custom_ui(html_path, image_meta, thumbnails, db_path,
       // Re-add the document node
       const dn = Object.assign({{}}, ORIGINAL_NODES[docNodeId]);
       if (dn.pdf_filename) {{
-        dn.title = makeDocTooltip(dn.pdf_filename);
+        dn.title = makeDocTooltip(dn.pdf_filename, dn.id || docNodeId);
       }}
       dn.x = centerX;
       dn.y = centerY;
@@ -1175,16 +1464,17 @@ def inject_custom_ui(html_path, image_meta, thumbnails, db_path,
       // Find all pages and images that belong to this document
       const pageIds = [];
       const imageIds = new Set();
-      ORIGINAL_EDGES.forEach(e => {{
+      origEdgesOf(docNodeId).forEach(e => {{
         if (e.from === docNodeId || e.to === docNodeId) {{
           const otherId = (e.from === docNodeId) ? e.to : e.from;
           if (otherId.startsWith("page_") && !pageIds.includes(otherId)) {{
             pageIds.push(otherId);
           }}
+          if (otherId.startsWith("img_")) imageIds.add(otherId);
         }}
       }});
       pageIds.forEach(pageId => {{
-        ORIGINAL_EDGES.forEach(e => {{
+        origEdgesOf(pageId).forEach(e => {{
           if (e.from === pageId || e.to === pageId) {{
             const otherId = (e.from === pageId) ? e.to : e.from;
             if (otherId.startsWith("img_")) {{
@@ -1249,16 +1539,12 @@ def inject_custom_ui(html_path, image_meta, thumbnails, db_path,
           newNode.borderWidth = 4;
           newNode.borderWidthSelected = 6;
         }}
+        keepOriginalLook(newNode);
         nodes.add(newNode);
       }});
 
       // Re-add all edges where both endpoints exist
-      ORIGINAL_EDGES.forEach(e => {{
-        if (nodes.get(e.from) && nodes.get(e.to)
-            && !edges.get(e.id)) {{
-          edges.add(e);
-        }}
-      }});
+      readdEdgesOf([docNodeId].concat(pageIds, imgList));
 
       if (!opts.skipPanelUpdate) {{
         updateExcludedPanel();
@@ -1266,6 +1552,21 @@ def inject_custom_ui(html_path, image_meta, thumbnails, db_path,
       if (!opts.skipRelayout) {{
         relayoutNewNodes();
       }}
+    }}
+
+    // A restored image keeps the look it was generated with: its border
+    // (cross-document, version reuse dashes), its "Removed later" mark
+    // and label (build 2026-12-08g; restoring rebuilt the node from its
+    // risk tier alone and lost them). Position and tooltip stay new.
+    function keepOriginalLook(newNode) {{
+      const orig = (window.ORIGINAL_NODES || {{}})[newNode.id];
+      if (!orig) return newNode;
+      Object.keys(orig).forEach(k => {{
+        if (k !== "x" && k !== "y" && k !== "title") newNode[k] = orig[k];
+      }});
+      // the "Removed later" inner dot, whenever the snapshot was taken
+      if (typeof removedLook === "function") removedLook(newNode);
+      return newNode;
     }}
 
     function restoreImage(md5, opts) {{
@@ -1300,16 +1601,22 @@ def inject_custom_ui(html_path, image_meta, thumbnails, db_path,
       // Collect all page nodes that will be added for this image
       const pagesToAdd = [];
       const docsToAdd = new Set();
-      ORIGINAL_EDGES.forEach(e => {{
+      origEdgesOf(nodeId).forEach(e => {{
         if (e.to === nodeId || e.from === nodeId) {{
           const pageId = (e.from === nodeId) ? e.to : e.from;
+          if (pageId.startsWith("doc_")) {{     // linked straight
+            if (!nodes.get(pageId) && ORIGINAL_NODES[pageId]) {{
+              docsToAdd.add(pageId);
+            }}
+            return;
+          }}
           if (!nodes.get(pageId) && ORIGINAL_NODES[pageId]) {{
             if (!pagesToAdd.includes(pageId)) {{
               pagesToAdd.push(pageId);
             }}
           }}
           // Find the document for this page
-          ORIGINAL_EDGES.forEach(e2 => {{
+          origEdgesOf(pageId).forEach(e2 => {{
             if (e2.from === pageId || e2.to === pageId) {{
               const otherId = (e2.from === pageId) ? e2.to : e2.from;
               if (otherId.startsWith("doc_") && !nodes.get(otherId)
@@ -1355,6 +1662,7 @@ def inject_custom_ui(html_path, image_meta, thumbnails, db_path,
         newNode.borderWidth = 4;
         newNode.borderWidthSelected = 6;
       }}
+      keepOriginalLook(newNode);
       nodes.add(newNode);
 
       // Add page nodes in a circle around the image
@@ -1378,7 +1686,7 @@ def inject_custom_ui(html_path, image_meta, thumbnails, db_path,
       docIds.forEach((docId, idx) => {{
         const dn = Object.assign({{}}, ORIGINAL_NODES[docId]);
         if (dn.pdf_filename) {{
-          dn.title = makeDocTooltip(dn.pdf_filename);
+          dn.title = makeDocTooltip(dn.pdf_filename, dn.id || docId);
         }}
         // Spread documents evenly around the outer ring
         const angle = (idx / Math.max(docIds.length, 1)) * Math.PI * 2;
@@ -1388,12 +1696,7 @@ def inject_custom_ui(html_path, image_meta, thumbnails, db_path,
       }});
 
       // Add all edges touching the new nodes
-      ORIGINAL_EDGES.forEach(e => {{
-        if (nodes.get(e.from) && nodes.get(e.to)
-            && !edges.get(e.id)) {{
-          edges.add(e);
-        }}
-      }});
+      readdEdgesOf([nodeId].concat(pagesToAdd, docIds));
 
       if (!opts.skipPanelUpdate) {{
         updateExcludedPanel();
@@ -1415,6 +1718,16 @@ def inject_custom_ui(html_path, image_meta, thumbnails, db_path,
       if (relayoutTimer) clearTimeout(relayoutTimer);
       if (loadingBarPollTimer) clearInterval(loadingBarPollTimer);
 
+      // Only nodes added in the last few seconds move; the rest are held
+      // where they are while the new ones settle (build 2026-12-09d: the
+      // whole graph used to drift, which made right-clicking hard).
+      const now = Date.now();
+      const born = window._nodeBirth || {{}};
+      const hold = nodes.getIds().filter(id => !(born[id] > now - 4000)
+                                               && !(nodes.get(id) || {{}}).fixed);
+      if (hold.length) nodes.update(hold.map(id => ({{ id, fixed: true }})));
+      window._heldNodes = (window._heldNodes || []).concat(hold);
+
       network.setOptions({{ physics: {{ enabled: true }} }});
       network.stabilize(150);
 
@@ -1425,6 +1738,11 @@ def inject_custom_ui(html_path, image_meta, thumbnails, db_path,
 
       relayoutTimer = setTimeout(function() {{
         network.setOptions({{ physics: {{ enabled: false }} }});
+        const held = (window._heldNodes || []).filter(id => nodes.get(id));
+        window._heldNodes = [];
+        if (held.length) {{
+          nodes.update(held.map(id => ({{ id, fixed: false }})));
+        }}
         clearInterval(loadingBarPollTimer);
         loadingBarPollTimer = null;
         hideLoadingBar();
@@ -1435,6 +1753,8 @@ def inject_custom_ui(html_path, image_meta, thumbnails, db_path,
     // Excluded panel
     // -----------------------------------------------------------------
     function updateExcludedPanel() {{
+      // filters apply to what is left after exclusions (build 2026-12-09e)
+      if (typeof filtersReapply === "function") filtersReapply();
       // Update total counter
       const totalBadge = document.getElementById("excluded-total-count");
       if (totalBadge) {{
@@ -1451,6 +1771,16 @@ def inject_custom_ui(html_path, image_meta, thumbnails, db_path,
       const list = document.getElementById("excluded-list");
       const countBadge = document.getElementById("excluded-count");
       countBadge.textContent = excludedImages.size;
+
+      // The list itself is drawn only while the pane is open (and again
+      // when it is opened), at most EXCLUDED_SHOW items (build 2026-12-09c:
+      // thousands of thumbnails froze the page after bulk actions).
+      const _pane = document.getElementById("excluded-panel");
+      if (_pane && !_pane.classList.contains("open")) {{
+        window._excludedStale = true;
+        return;
+      }}
+      window._excludedStale = false;
 
       if (excludedImages.size === 0) {{
         list.innerHTML = '<div class="empty">No images excluded.<br><br>Right-click an image node to exclude it, or use "Exclude all images" to clear the graph.</div>';
@@ -1476,8 +1806,13 @@ def inject_custom_ui(html_path, image_meta, thumbnails, db_path,
         high: "#E24B4A",
       }};
 
-      let html = "";
-      sorted.forEach(md5 => {{
+      const EXCLUDED_SHOW = 300;
+      let html = sorted.length > EXCLUDED_SHOW
+        ? `<div class="empty" style="padding:10px">Showing the first `
+          + `${{EXCLUDED_SHOW}} of ${{sorted.length.toLocaleString()}} `
+          + `excluded images (highest risk first). Use the legend or View `
+          + `menu to include them in groups.</div>` : "";
+      sorted.slice(0, EXCLUDED_SHOW).forEach(md5 => {{
         const meta = IMAGE_META[md5];
         if (!meta) return;
         const docCount = new Set(meta.usage.map(u => u.pdf)).size;
@@ -1533,24 +1868,36 @@ def inject_custom_ui(html_path, image_meta, thumbnails, db_path,
       const sorted = Array.from(excludedDocuments).sort((a, b) => {{
         const ma = DOC_META[a], mb = DOC_META[b];
         if (!ma || !mb) return 0;
-        return (ma.pdf_filename || "").localeCompare(mb.pdf_filename || "");
+        return (ma.pdf_filename || "").localeCompare(mb.pdf_filename || "")
+          || ((ma.version_number || 0) - (mb.version_number || 0));
       }});
 
       let html = "";
+      const famShown = new Set();
       sorted.forEach(aid => {{
         const meta = DOC_META[aid];
         if (!meta) return;
-        const pdfName = meta.pdf_filename || ("Document " + aid);
+        const pdfName = (meta.pdf_filename || ("Document " + aid))
+          + (meta.is_version ? `  (prior v${{meta.version_number}})` : "");
         const pages = meta.page_count || 0;
         const images = meta.image_count || 0;
+        // several excluded versions of one document: one button for all
+        const fam = familyOf(aid).filter(k => excludedDocuments.has(String(k)));
+        const root = String(meta.family != null ? meta.family : aid);
+        const famBtn = (fam.length > 1 && !famShown.has(root))
+          ? `<button style="margin-top:6px;background:#2C6CB0"
+               onclick="restoreFamily('${{aid}}')">Add all ${{fam.length}}
+               excluded versions to graph</button>` : "";
+        if (famBtn) famShown.add(root);
         html += `
           <div class="item">
-            <div class="doc-name">${{pdfName}}</div>
+            <div class="doc-name">${{escapeHtml(pdfName)}}</div>
             <div class="doc-meta">
               ${{pages}} page(s) with duplicate images,
               ${{images}} unique image(s)
             </div>
             <button onclick="restoreDocument('${{aid}}')">Add to graph</button>
+            ${{famBtn}}
           </div>
         `;
       }});
@@ -1568,6 +1915,7 @@ def inject_custom_ui(html_path, image_meta, thumbnails, db_path,
       }}
       document.getElementById("report-count").textContent = reportImages.size;
       updateExcludedPanel();
+      if (typeof renderReportPanel === "function") renderReportPanel();
     }}
 
     function escapeHtml(s) {{
@@ -1620,6 +1968,34 @@ def inject_custom_ui(html_path, image_meta, thumbnails, db_path,
       let scopeLine = BRANDING.scope_label
         ? `<br>Scope: ${{esc(BRANDING.scope_label)}} \u2014 ${{esc(BRANDING.scope_definition)}}`
         : "";
+      let listLine = BRANDING.selection_text
+        ? `<br>${{esc(BRANDING.selection_text)}}` : "";
+      const _vh = (typeof versionHideText === "function")
+        ? versionHideText() : "";
+      let versionHideLine = _vh ? `<br>${{esc(_vh)}}` : "";
+      // filters and exclusions in force (build 2026-12-09e)
+      const _ft = (typeof filterSummaryText === "function")
+        ? filterSummaryText() : "";
+      const _fd = (typeof filterDetailText === "function")
+        ? filterDetailText() : "";
+      let filterLine = `<br>${{_ft ? esc(_ft) + (_fd ? " (" + esc(_fd) + ")" : "")
+                                   : "Filters: none (every document shown)."}}`;
+      filterLine += `<br>Excluded from the view by the examiner: `
+        + `${{excludedImages.size}} image(s), ${{excludedDocuments.size}} `
+        + `document(s).`;
+      // documents not drawn without being excluded (1.4.1, 2026-12-18)
+      if (typeof ndImplicit === "function") {{
+        const _imp = ndImplicit();
+        const _byImg = _imp.filter(a => ndReasonOf(a).kind === "images")
+          .length;
+        const _noRec = _imp.length - _byImg;
+        if (_byImg) filterLine += ` A further ${{_byImg}} document(s) not `
+          + `drawn because all their images are excluded.`;
+        if (_noRec) filterLine += ` ${{_noRec}} document(s) not drawn, `
+          + `with no record of why.`;
+      }}
+      let coverageLine = BRANDING.coverage_text
+        ? `<br>${{esc(BRANDING.coverage_text)}}` : "";
       let versionLine = "";
       if (BRANDING.version_documents) {{
         const grp = BRANDING.group_versions
@@ -1645,7 +2021,7 @@ def inject_custom_ui(html_path, image_meta, thumbnails, db_path,
     <table class="cover-meta"><tbody>${{metaRows}}</tbody></table>
     <div class="cover-foot">
       Generated ${{esc(BRANDING.generated_at || timestamp)}} &middot; ${{esc(BRANDING.tool_label || "")}}${{md5Line}}<br>
-      Database: ${{esc(DB_NAME)}} &middot; Images in report: ${{reportImages.size}}${{scopeLine}}${{versionLine}}
+      Database: ${{esc(DB_NAME)}} &middot; Images in report: ${{reportImages.size}}${{scopeLine}}${{listLine}}${{coverageLine}}${{(typeof wideCoverLine === "function") ? wideCoverLine() : ""}}${{filterLine}}${{versionHideLine}}${{versionLine}}${{(typeof reportViewSetsHtml === "function") ? reportViewSetsHtml() : ""}}
     </div>
   </div>`;
       let footerHtml = (BRANDING.footer_text || BRANDING.db_md5)
@@ -1990,6 +2366,7 @@ def inject_custom_ui(html_path, image_meta, thumbnails, db_path,
         <div class="detail-row"><strong>Dimensions:</strong> ${{meta.width || "?"}} × ${{meta.height || "?"}} px</div>
         <div class="detail-row"><strong>Placements:</strong> ${{meta.usage.length}}</div>
         <div class="detail-row"><strong>Documents:</strong> ${{docCount}}</div>
+        ${{(typeof reportItemViewHtml === "function") ? reportItemViewHtml(md5) : ""}}
       </div>
     </div>
     <h3 class="section-heading">Appearances</h3>
@@ -2004,6 +2381,10 @@ def inject_custom_ui(html_path, image_meta, thumbnails, db_path,
 `;
       }});
 
+      // What the graph covers and leaves out (build 2026-12-08d)
+      if (typeof coverageReportHtml === "function") {{
+        html += coverageReportHtml();
+      }}
       html += `</body></html>`;
 
       // Open in new tab via Blob URL
@@ -2032,14 +2413,41 @@ def inject_custom_ui(html_path, image_meta, thumbnails, db_path,
         ORIGINAL_NODES[n.id] = Object.assign({{}}, n);
       }});
       window.ORIGINAL_EDGES = edges.get().map(e => Object.assign({{}}, e));
+      // when each node was (re)added, so a relayout moves only new ones
+      window._nodeBirth = {{}};
+      if (typeof nodes.on === "function") {{
+        nodes.on("add", (ev, props) => {{
+          const t = Date.now();
+          ((props && props.items) || []).forEach(id => {{
+            window._nodeBirth[id] = t;
+          }});
+        }});
+      }}
 
       // Freeze physics after initial stabilization. With pyvis's
       // loading bar hidden via CSS, the user never sees the
       // progress indicator — but vis.js still does the work.
-      network.on("stabilizationIterationsDone", function() {{
+      // Build 2026-12-09d: the first layout can finish before this runs
+      // (large graphs), and then the event never came and the layout kept
+      // moving. If no layout progress is seen for 3 s, it is frozen too.
+      let firstLayoutDone = false;
+      let lastLayoutProgress = Date.now();
+      const freezeLayout = () => {{
+        firstLayoutDone = true;
         network.setOptions({{ physics: {{ enabled: false }} }});
         hideLoadingBar();
+      }};
+      network.on("stabilizationIterationsDone", freezeLayout);
+      network.on("stabilizationProgress", () => {{
+        lastLayoutProgress = Date.now();
       }});
+      const layoutGuard = setInterval(() => {{
+        if (firstLayoutDone) {{ clearInterval(layoutGuard); return; }}
+        if (Date.now() - lastLayoutProgress > 3000) {{
+          clearInterval(layoutGuard);
+          freezeLayout();
+        }}
+      }}, 500);
 
       // 'stabilized' fires on every stabilize() call (initial and
       // subsequent restabilizations from adding nodes). Use it as
@@ -2071,6 +2479,13 @@ def inject_custom_ui(html_path, image_meta, thumbnails, db_path,
           isImage ? "block" : "none";
         document.getElementById("menu-exclude-doc").style.display =
           isDoc ? "block" : "none";
+        // the whole document, current version and prior versions
+        // (build 2026-12-09d), when more than one of them is shown
+        const fam = isDoc ? familyInGraph(analysisIdFromNodeId(nodeId)) : [];
+        const famItem = document.getElementById("menu-exclude-family");
+        famItem.style.display = fam.length > 1 ? "block" : "none";
+        famItem.textContent = `Exclude this document and all its versions `
+          + `(${{fam.length}})`;
 
         if (isImage) {{
           const md5 = md5FromNodeId(nodeId);
@@ -2109,6 +2524,17 @@ def inject_custom_ui(html_path, image_meta, thumbnails, db_path,
         document.getElementById("context-menu").style.display = "none";
       }});
 
+      document.getElementById("menu-exclude-family").addEventListener("click", function(ev) {{
+        ev.stopPropagation();
+        if (rightClickedNodeId) {{
+          const fam = familyInGraph(analysisIdFromNodeId(rightClickedNodeId));
+          excludeDocumentsBatch(fam.map(aid => "doc_" + aid));
+          updateExcludedPanel();
+          rightClickedNodeId = null;
+        }}
+        document.getElementById("context-menu").style.display = "none";
+      }});
+
       document.getElementById("menu-toggle-report").addEventListener("click", function(ev) {{
         ev.stopPropagation();
         if (rightClickedNodeId) {{
@@ -2138,9 +2564,8 @@ def inject_custom_ui(html_path, image_meta, thumbnails, db_path,
         }});
       }});
 
-      document.getElementById("report-btn").addEventListener("click", function() {{
-        generateReport();
-      }});
+      // The Report tab opens the Report pane (layout_ui, build
+      // 2026-12-08e); the report is generated from there.
 
       document.getElementById("exclude-all-btn").addEventListener("click", function() {{
         if (nodes.length === 0) return;
@@ -2182,6 +2607,7 @@ def inject_custom_ui(html_path, image_meta, thumbnails, db_path,
           ev.preventDefault();
           ev.stopPropagation();
           legendClickedRisk = item.getAttribute("data-risk");
+          if (!legendClickedRisk) return;   // explanatory items only
           const menu = document.getElementById("legend-menu");
 
           // Update menu labels based on which legend dot was clicked
@@ -2191,6 +2617,12 @@ def inject_custom_ui(html_path, image_meta, thumbnails, db_path,
           if (legendClickedRisk === "crossdoc") {{
             excludeItem.textContent = "Exclude all cross-doc images";
             includeItem.textContent = "Include all cross-doc images";
+          }} else if (legendClickedRisk === "prior") {{
+            excludeItem.textContent = "Hide prior versions that add nothing";
+            includeItem.textContent = "Show all prior versions";
+          }} else if (legendClickedRisk === "versionreuse") {{
+            excludeItem.textContent = "Exclude all version-reuse images";
+            includeItem.textContent = "Include all version-reuse images";
           }} else {{
             const tierLabel = legendClickedRisk.toUpperCase();
             excludeItem.textContent = "Exclude all " + tierLabel + " risk";
@@ -2207,6 +2639,10 @@ def inject_custom_ui(html_path, image_meta, thumbnails, db_path,
         ev.stopPropagation();
         if (legendClickedRisk === "crossdoc") {{
           excludeAllCrossDoc();
+        }} else if (legendClickedRisk === "prior") {{
+          hidePriorVersionsAddingNothing();
+        }} else if (legendClickedRisk === "versionreuse") {{
+          excludeVersionReuse();
         }} else if (legendClickedRisk) {{
           excludeByRisk(legendClickedRisk);
         }}
@@ -2218,6 +2654,10 @@ def inject_custom_ui(html_path, image_meta, thumbnails, db_path,
         ev.stopPropagation();
         if (legendClickedRisk === "crossdoc") {{
           includeAllCrossDoc();
+        }} else if (legendClickedRisk === "prior") {{
+          showAllPriorVersions();
+        }} else if (legendClickedRisk === "versionreuse") {{
+          includeVersionReuse();
         }} else if (legendClickedRisk) {{
           includeByRisk(legendClickedRisk);
         }}
@@ -2235,6 +2675,65 @@ def inject_custom_ui(html_path, image_meta, thumbnails, db_path,
     setupCustomUI();
     </script>
     """
+
+    # Prior-version actions and the Removed later marker (build 2026-12-08f)
+    from pdf_forensics.graph import versions as _versions
+    _n_removed = sum(1 for _m in (image_meta or {}).values()
+                     if _m.get("removed_later"))
+    _v_css, toolbar_html, _v_js = _versions.inject(toolbar_html, _n_removed)
+    css += _v_css
+    script += _v_js
+
+    # Layout (1.4.0, build 2026-12-08e): View menu, tab strip, Report pane.
+    from pdf_forensics.graph import layout_ui as _layout_ui
+    _l_css, toolbar_html, _l_js = _layout_ui.apply(toolbar_html)
+    css += _l_css
+    script += _l_js
+
+    # The Documents pane (1.4.0, build 2026-12-08d): what the graph covers
+    # and what it leaves out, with reasons.
+    if coverage:
+        from pdf_forensics.graph import coverage_ui as _cov_ui
+        _c_css, toolbar_html, _c_js = _cov_ui.inject(html, coverage,
+                                                     toolbar_html)
+        css += _c_css
+        script += _c_js
+
+    # The Filters pane (1.4.0, build 2026-12-09e)
+    from pdf_forensics.graph import filters_ui as _flt_ui
+    _f_css, toolbar_html, _f_js = _flt_ui.inject(toolbar_html, facets)
+    css += _f_css
+    script += _f_js
+    _w_css, toolbar_html, _w_js = _wide_ui.inject(toolbar_html, wide)
+    css += _w_css
+    script += _w_js
+
+    # Saved views; the view behind each report item (build 2026-12-09g)
+    from pdf_forensics.graph import views_ui as _vw_ui
+    css += _vw_ui.CSS
+    script += _vw_ui.JS
+
+    # Right-click → "Open image in new tab" (build 2026-12-09g)
+    from pdf_forensics.graph import fullsize_ui as _fs_ui
+    script += _fs_ui.script(image_files, image_files_note or (
+        "The full-size file was not found in the extracted-images folder "
+        "when this graph was made (images not extracted to disk, or the "
+        "folder has moved)."))
+
+    # Documents not drawn, and why; Copy details (1.4.1, build 2026-12-18).
+    # Last, so it can wrap the functions defined above.
+    # Nodes not hidden behind one another (1.4.1, build 2026-12-21b)
+    from pdf_forensics.graph import overlap_ui as _ov_ui
+    script += _ov_ui.inject()
+    # Share this graph: the steps (1.4.1, build 2026-12-21h)
+    from pdf_forensics.graph import share_ui as _sh_ui
+    _s_css, toolbar_html, _s_js = _sh_ui.inject(toolbar_html)
+    css += _s_css
+    script += _s_js
+    from pdf_forensics.graph import notdrawn_ui as _nd_ui
+    _n_css, toolbar_html, _n_js = _nd_ui.inject(toolbar_html)
+    css += _n_css
+    script += _n_js
 
     # Inject CSS before </head>
     if "</head>" in html:

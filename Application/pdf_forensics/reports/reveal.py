@@ -823,10 +823,55 @@ def _single_page_bytes_from(pdf, page_index):
                                   pikepdf.Stream)):
                     v = out.copy_foreign(pdf.make_indirect(v))
                 d[k] = v
+        # The page's own fields (1.4.0, build 2026-12-08b): without /Fields
+        # the copied widgets belong to no form, which pikepdf 10.18 reports
+        # on the console (PageCopyWarning) and viewers may not draw.
+        fields = _page_fields(out.pages[0].obj)
+        if fields:
+            d["/Fields"] = pikepdf.Array(fields)
         out.Root.AcroForm = d
     buf = io.BytesIO()
-    out.save(buf)
+    _save_quietly(out, buf)
     return buf.getvalue()
+
+
+def _save_quietly(pdf, buf):
+    """Save; any pikepdf warning (e.g. widgets in a source that has no
+    /AcroForm at all) goes to the session log's library messages, not the
+    console."""
+    import warnings
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        pdf.save(buf)
+    if caught:
+        from pdf_forensics import _mupdf as _mu
+        for w in caught:
+            if len(_mu._PK_BUF) < _mu._PK_MAX:
+                _mu._PK_BUF.append(f"{w.category.__name__}: {w.message}")
+
+
+def _page_fields(page_obj):
+    """The top-level form fields of the page's widget annotations, each
+    once, in the order the widgets appear."""
+    out, seen = [], set()
+    try:
+        annots = list(page_obj.get("/Annots") or [])
+    except Exception:
+        return out
+    for a in annots:
+        try:
+            if a.get("/Subtype") != "/Widget":
+                continue
+            node, hops = a, 0
+            while node.get("/Parent") is not None and hops < 64:
+                node, hops = node.get("/Parent"), hops + 1
+            key = node.objgen if node.is_indirect else id(node)
+            if key not in seen:
+                seen.add(key)
+                out.append(node)
+        except Exception:
+            continue
+    return out
 
 
 def single_page_pdf_bytes(src_path, page_index):
@@ -1114,7 +1159,7 @@ def build_revealed_pdf_bytes(src_path, page_index, findings, page_height,
         if single_page:
             return _single_page_bytes_from(pdf, page_index), info
         buf = io.BytesIO()
-        pdf.save(buf)
+        _save_quietly(pdf, buf)
         return buf.getvalue(), info
     except Exception:
         _drop_page_state()      # do not reuse a state that failed mid-way
@@ -1283,7 +1328,7 @@ def _build_revealed_pdf_bytes_reference(src_path, page_index, findings, page_hei
             pdf.close()
             return data, info
         buf = io.BytesIO()
-        pdf.save(buf)
+        _save_quietly(pdf, buf)
         pdf.close()
         return buf.getvalue(), info
     except Exception:

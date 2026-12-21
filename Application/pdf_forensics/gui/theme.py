@@ -113,6 +113,16 @@ def apply_theme(style):
               selectbackground=[("readonly", BG_INPUT)],
               selectforeground=[("readonly", TEXT_PRIM)],
               bordercolor=[("focus", ACCENT)])
+    # Number fields (build 2026-12-10: the widely-shared threshold).
+    style.configure("TSpinbox", fieldbackground=BG_INPUT,
+                    background=BG_INPUT, foreground=TEXT_PRIM,
+                    arrowcolor=TEXT_PRIM, bordercolor=BORDER,
+                    lightcolor=BORDER, darkcolor=BORDER,
+                    insertcolor=TEXT_PRIM, padding=3)
+    style.map("TSpinbox",
+              fieldbackground=[("disabled", "#2A2A2A")],
+              foreground=[("disabled", "#555555")],
+              bordercolor=[("focus", ACCENT)])
     # A combobox whose value is not the recommended default (amber).
     style.configure("Warn.TCombobox", fieldbackground=BG_INPUT,
                     background=BG_INPUT, foreground=WARN,

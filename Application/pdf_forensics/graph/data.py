@@ -6,9 +6,29 @@ import sqlite3
 from collections import defaultdict
 
 
-def load_data(conn, scope="cross_document", group_versions=True):
+def _selection(conn, analysis_ids):
+    """A JOIN clause limiting a query's pages (alias p) to the chosen
+    documents (1.4.0: graph a list), or "" for the whole case. The ids go
+    in a temporary table, so a list of any length needs no long IN (...)."""
+    if analysis_ids is None:
+        return ""
+    conn.execute("CREATE TEMP TABLE IF NOT EXISTS _graph_sel "
+                 "(id INTEGER PRIMARY KEY)")
+    conn.execute("DELETE FROM _graph_sel")
+    conn.executemany("INSERT OR IGNORE INTO _graph_sel (id) VALUES (?)",
+                     [(int(i),) for i in analysis_ids])
+    return " JOIN _graph_sel sel ON sel.id = p.analysis_id "
+
+
+def load_data(conn, scope="cross_document", group_versions=True,
+              analysis_ids=None):
     """
     Load image placements that appear more than once.
+
+    analysis_ids (1.4.0): when given, only these documents are graphed, and
+    the scope is decided among them alone, as if they were the whole case
+    (an image they share with documents outside the list is not reuse
+    within the list).
 
     scope options:
       'all_placements'  : md5 appears in 2+ image placements
@@ -54,29 +74,32 @@ def load_data(conn, scope="cross_document", group_versions=True):
     else:
         cross_doc_key = "p.analysis_id"
 
+    sel = _selection(conn, analysis_ids)
     if scope == "cross_document":
         dup_filter = f"""
             SELECT idata.md5_hash
             FROM image_data idata
             JOIN images i ON i.image_data_id = idata.id
             JOIN pages p ON p.id = i.page_id
-            JOIN analyses a ON a.id = p.analysis_id
+            JOIN analyses a ON a.id = p.analysis_id{sel}
             GROUP BY idata.md5_hash
             HAVING COUNT(DISTINCT {cross_doc_key}) > 1
         """
     elif scope == "cross_page":
-        dup_filter = """
+        dup_filter = f"""
             SELECT idata.md5_hash
             FROM image_data idata
             JOIN images i ON i.image_data_id = idata.id
+            JOIN pages p ON p.id = i.page_id{sel}
             GROUP BY idata.md5_hash
             HAVING COUNT(DISTINCT i.page_id) > 1
         """
     else:
-        dup_filter = """
+        dup_filter = f"""
             SELECT idata.md5_hash
             FROM image_data idata
             JOIN images i ON i.image_data_id = idata.id
+            JOIN pages p ON p.id = i.page_id{sel}
             GROUP BY idata.md5_hash
             HAVING COUNT(i.id) > 1
         """
@@ -100,7 +123,7 @@ def load_data(conn, scope="cross_document", group_versions=True):
         FROM image_data idata
         JOIN images i   ON i.image_data_id = idata.id
         JOIN pages p    ON p.id = i.page_id
-        JOIN analyses a ON a.id = p.analysis_id
+        JOIN analyses a ON a.id = p.analysis_id{sel}
         WHERE idata.md5_hash IN ({dup_filter})
         ORDER BY idata.md5_hash, a.id, p.page_number
     """
@@ -134,13 +157,14 @@ def load_image_bytes(conn, md5_set):
     return result
 
 
-def load_findings_for_md5s(conn, md5_set):
+def load_findings_for_md5s(conn, md5_set, analysis_ids=None):
     """
     Return a dict: {md5: [(finding_type_code, severity, role,
                            pdf_filename, page_number, detail), ...]}
 
     Aggregates every finding linked to any placement of each
     image (by md5 hash). Used for tooltips and risk explanations.
+    analysis_ids (1.4.0): only findings in these documents.
     """
     findings = {md5: [] for md5 in md5_set}
     if not md5_set:
@@ -148,6 +172,7 @@ def load_findings_for_md5s(conn, md5_set):
 
     placeholders = ",".join(["?"] * len(md5_set))
     try:
+        sel = _selection(conn, analysis_ids)
         rows = conn.execute(f"""
             SELECT
                 idata.md5_hash,
@@ -163,7 +188,7 @@ def load_findings_for_md5s(conn, md5_set):
             JOIN findings f        ON f.id = fi.finding_id
             JOIN finding_types ft  ON ft.id = f.finding_type_id
             JOIN pages p           ON p.id = i.page_id
-            JOIN analyses a        ON a.id = p.analysis_id
+            JOIN analyses a        ON a.id = p.analysis_id{sel}
             WHERE idata.md5_hash IN ({placeholders})
             ORDER BY ft.severity DESC, ft.code
         """, list(md5_set)).fetchall()

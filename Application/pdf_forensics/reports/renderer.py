@@ -222,6 +222,9 @@ def _render_html(title, description, columns, data, db_path,
         placeholder = "Filter..."
         if col["col_type"] == "numeric":
             placeholder = ">5, <10, 5-10"
+        if col["col_type"] == "image":       # thumbnails: nothing to filter
+            filter_cells.append("<th></th>")
+            continue
 
         f_sticky = ""
         if i < sticky_cols:
@@ -245,6 +248,12 @@ def _render_html(title, description, columns, data, db_path,
                 display = f'<span class="hash">{esc(val)}</span>'
 
             raw = str(val) if val is not None else ""
+            if col["col_type"] == "image":
+                # a data: URI thumbnail (build 2026-12-08f); not sorted on
+                display = (f'<img src="{esc(val)}" alt="" style="max-width:'
+                           f'96px;max-height:96px;background:#fff;'
+                           f'border:1px solid #555">' if val else "")
+                raw = ""
 
             sticky_cls = ""
             sticky_style = ""

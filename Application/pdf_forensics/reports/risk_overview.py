@@ -21,6 +21,7 @@ from datetime import datetime
 
 from pdf_forensics import __version__, __tool_name__, BUILD_DATE
 from pdf_forensics.reports.queries import get_report_by_id
+from pdf_forensics.reports import xlsx_help as X
 
 
 from pdf_forensics.perf import timed as _timed
@@ -88,8 +89,31 @@ def generate_risk_overview_xlsx(db_path, output_path, session=None,
             c.font = cell_font
             c.border = border
 
+    # v1.4.1: how many categories have findings (the value is in the
+    # combination), Review and Examiner notes, an Excel table, printing.
+    cats = [h for h in headers if h not in ("Filename", "Document Risk",
+                                            "PDF MD5")]
+    has = has_signal
+    cat_idx = [headers.index(h) for h in cats]
+    sig_col = len(headers) + 1
+    c = ws.cell(row=header_row, column=sig_col,
+                value="Categories with findings")
+    c.font, c.fill, c.alignment, c.border = (header_font, header_fill,
+                                             header_align, border)
+    for ri, row in enumerate(rows, header_row + 1):
+        n = sum(1 for i in cat_idx
+                if headers[i] != "Comments" and has(headers[i], row[i]))
+        cc = ws.cell(row=ri, column=sig_col, value=n)
+        cc.font, cc.border = cell_font, border
+
+    def style_head(cell):
+        cell.font, cell.fill, cell.alignment, cell.border = (
+            header_font, header_fill, header_align, border)
+    last = X.add_review_columns(ws, header_row, sig_col + 1, len(rows),
+                                style_head)
+
     # Column widths.
-    for col, hdr in enumerate(headers, 1):
+    for col, hdr in enumerate(headers + ["Categories with findings"], 1):
         width = max(12, min(40, len(str(hdr)) + 4))
         if str(hdr).lower() == "filename":
             width = 36
@@ -97,11 +121,16 @@ def generate_risk_overview_xlsx(db_path, output_path, session=None,
             width = 34
         ws.column_dimensions[get_column_letter(col)].width = width
 
-    # Auto-filter over the header + data, frozen header, freeze Filename.
-    last_col = get_column_letter(len(headers))
-    last_row = header_row + len(rows)
-    ws.auto_filter.ref = f"A{header_row}:{last_col}{max(last_row, header_row)}"
+    # An Excel table over the header and data (its own filter), frozen
+    # header, Filename frozen.
+    X.make_table(ws, header_row, last, len(rows), "DocumentRisk")
     ws.freeze_panes = f"B{header_row + 1}"
+    X.print_setup(ws, header_row, "Document Risk Overview")
+
+    _views(wb, headers, rows, cats)
+    _how_to(wb)
+    _glossary(wb)
+    wb.active = 0
 
     os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
     wb.save(output_path)
@@ -109,3 +138,184 @@ def generate_risk_overview_xlsx(db_path, output_path, session=None,
         session.log(f"  Document Risk Overview written: "
                     f"{os.path.basename(output_path)} ({len(rows)} documents)")
     return len(rows)
+
+
+# -- v1.4.1: Triage views, How to filter, Glossary ------------------------------
+
+def has_signal(category, value):
+    """Whether a category's count is a signal: any finding, but for EOF
+    Markers more than one (every PDF has one)."""
+    v = value or 0
+    return v > 1 if category == "EOF Markers" else v > 0
+
+
+RANGES = [("0", 0, 0), ("1-14", 1, 14), ("15-34", 15, 34),
+          ("35-69", 35, 69), ("70-100", 70, 100)]
+
+
+def _views(wb, headers, rows, cats):
+    i_score = headers.index("Document Risk")
+    i_name = headers.index("Filename")
+    i_md5 = headers.index("PDF MD5")
+    ci = {h: headers.index(h) for h in cats}
+    signal = [h for h in cats if h != "Comments"]
+
+    def score(r):
+        return r[i_score] or 0
+
+    b1 = [[lab, sum(1 for r in rows if lo <= score(r) <= hi)]
+          for lab, lo, hi in RANGES]
+    b2 = []
+    for h in cats:
+        with_ = [r for r in rows if has_signal(h, r[ci[h]])]
+        b2.append([h, len(with_), sum(r[ci[h]] or 0 for r in rows)])
+    b2.sort(key=lambda x: (-x[1], x[0]))
+    combos = {}
+    for r in rows:
+        key = " + ".join(h for h in signal if has_signal(h, r[ci[h]]))
+        if key and " + " in key:
+            e = combos.setdefault(key, [0, 0])
+            e[0] += 1
+            e[1] = max(e[1], score(r))
+    b3 = sorted(([k, v[0], v[1]] for k, v in combos.items()),
+                key=lambda x: (-x[1], -x[2], x[0]))[:40]
+    b4 = []
+    for r in sorted(rows, key=lambda r: -score(r))[:25]:
+        b4.append([r[i_name], score(r),
+                   ", ".join(f"{h} {r[ci[h]]}" for h in cats
+                             if (r[ci[h]] or 0) > 0) or "-",
+                   r[i_md5]])
+    X.add_views_sheet(wb, "Triage views \u2014 Document Risk Overview",
+        "Counted from the document-risk sheet when this workbook was made. "
+        "They do not change when you filter that sheet; see How to filter "
+        "for PivotTables that do. Score ranges are for sorting only: the "
+        "score is a sum of weighted signals, not a probability.", [
+        ("Documents by risk score", "How the case's documents spread over "
+         "the score.", ["Score range", "Documents"], b1, [26, 14]),
+        ("Findings by category", "How many documents have at least one "
+         "finding of each category (for EOF Markers: more than one marker), "
+         "and the findings in all.",
+         ["Category", "Documents", "Findings"], b2, [26, 14, 12]),
+        ("Combinations of categories", "Documents with findings in two or "
+         "more categories (comments not counted), by combination: the "
+         "value is in the combination. The 40 most common.",
+         ["Categories", "Documents", "Highest score"], b3, [60, 14, 14]),
+        ("Highest-scoring documents", "The 25 highest scores and what "
+         "makes them up.", ["Filename", "Document Risk", "Findings",
+                            "PDF MD5"], b4, [42, 14, 60, 34]),
+    ])
+
+
+def _how_to(wb):
+    X.add_text_sheet(wb, "How to filter",
+        "How to filter the Document Risk Overview", [
+        ("Start here", [
+            "The document-risk sheet has one row per analysed document "
+            "(prior versions included) with its document risk score and "
+            "the number of findings in each category. Each column has a "
+            "filter arrow; the Glossary sheet explains the columns. The "
+            "detail behind each count is in the HTML report of the same "
+            "name (Forensic Reports).",
+        ] + X.FILTER_BASICS),
+        ("Recipes: common questions", [
+            ("Highest scores first",
+             "Document Risk: Sort Largest to Smallest."),
+            ("Several kinds of signal at once",
+             "Categories with findings: Number Filters > Greater Than or "
+             "Equal To 2. No single signal is proof; a combination is "
+             "stronger."),
+            ("Altered after signing",
+             "Signature: Number Filters > Greater Than 0. Then open the "
+             "Signatures detail for those documents."),
+            ("Recoverable redactions",
+             "Redaction > 0 (content marked for redaction that is still in "
+             "the file)."),
+            ("Text placed over the page",
+             "Text Overlay > 0, then the Text Overlay report for where."),
+            ("Metadata and timeline problems",
+             "Metadata > 0; the Timeline Analysis workbook lists every "
+             "date for those documents."),
+            ("Edited after creation",
+             "EOF Markers: Greater Than 1 (more than one %%EOF can mean "
+             "incremental updates; see the Incremental Updates report)."),
+            ("Images to look at",
+             "High-Risk Images > 0, then the High-Risk Images report or the "
+             "graphs."),
+            ("Clean documents",
+             "Document Risk = 0 (no signal found; not proof of "
+             "authenticity)."),
+            ("One document",
+             "Filename: search the name, or PDF MD5 for the exact file."),
+            ("What you marked of concern",
+             "Review = Of concern; print it for the file."),
+        ]),
+        ("PivotTables: how to make one", X.PIVOT_HOW),
+        ("PivotTable recipes", [
+            ("Score spread",
+             "Rows: Document Risk (right-click > Group, By: 10). Values: "
+             "Count of Filename. Shows how many documents fall in each band "
+             "of 10 points."),
+            ("Categories against score",
+             "Rows: Categories with findings. Values: Count of Filename, and "
+             "Average of Document Risk. Shows how scores rise as signals "
+             "combine."),
+            ("Totals by category",
+             "Values: Sum of Metadata, Sum of Version, Sum of Signature … "
+             "(one per category). Switch Values to rows (drag \u03a3 Values "
+             "into Rows) for a list of totals."),
+            ("Your review",
+             "Rows: Review. Values: Count of Filename, Average of Document "
+             "Risk. Tracks the review and where the attention went."),
+        ]),
+    ])
+
+
+def _glossary(wb):
+    entries = [
+        ("document-risk", "Sheet", "One row per analysed document (prior "
+         "versions included), highest score first."),
+        ("Triage views", "Sheet", "Counts made when the workbook was "
+         "written; they do not follow your filters."),
+        ("Filename", "document-risk", "The submitted file, or an extracted "
+         "prior version's file name."),
+        ("Document Risk", "document-risk", "The document's score, 0 to 100: "
+         "the most suspicious page's score plus the weights of document-"
+         "level findings, plus 5 if it has comments, capped at 100. See the "
+         "Risk Scoring reference. A sum of signals, not a probability."),
+        ("Metadata", "document-risk", "Findings: ModDate before "
+         "CreationDate, Info and XMP disagreeing, timestamps out of order "
+         "(Timeline), metadata changed by a later revision, ExifTool's "
+         "update marker, XMP DocumentID equal to InstanceID."),
+        ("Version", "document-risk", "Findings: header and Catalog versions "
+         "differ, features newer than the declared version, a version that "
+         "does not exist, XMP version in conflict or changed by an update."),
+        ("Signature", "document-risk", "Bytes added after the last "
+         "signature (signed, then modified)."),
+        ("Structural", "document-risk", "qpdf reported structural "
+         "warnings."),
+        ("Mixed Camera", "document-risk", "Images from two or more capture "
+         "devices."),
+        ("Redaction", "document-risk", "Content marked for redaction that is "
+         "still recoverable."),
+        ("Text Overlay", "document-risk", "Text or an annotation placed "
+         "over the page's content."),
+        ("Font", "document-risk", "A font out of place for the document."),
+        ("Comments", "document-risk", "Reviewer comments and markup in the "
+         "file (informational; adds 5 to the score)."),
+        ("EOF Markers", "document-risk", "Number of %%EOF markers: more than "
+         "one usually means incremental updates (later saves appended)."),
+        ("High-Risk Images", "document-risk", "Image placements with an "
+         "image risk score above 0."),
+        ("PDF MD5", "document-risk", "MD5 of the file: identifies it "
+         "exactly, whatever its name."),
+        ("Categories with findings", "document-risk", "How many of the "
+         "categories above have at least one finding (v1.4.1). Comments are "
+         "not counted, and EOF Markers counts only when there is more than "
+         "one marker."),
+        ("Review / Examiner notes", "document-risk", "Yours to fill in: "
+         "Not reviewed, Explained, Of concern, Needs follow-up; and notes."),
+        ("Score range", "Triage views", "Bands for sorting only, not "
+         "verdicts."),
+    ]
+    X.add_glossary(wb, entries, "Columns and terms of the Document Risk "
+                   "Overview.")

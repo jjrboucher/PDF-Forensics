@@ -1,6 +1,894 @@
 # PDF Forensics Suite — Changelog
 
-**Current: version 1.3.0 — 2026-11-24 (build 2026-11-24c)** · schema revision 10. Version 1.0.0 (build 2026-10-20) is frozen. Later changes are released as incremental updates (1.0.1, 1.0.2, …); for each, update `__version__` and `BUILD_DATE` in `pdf_forensics/__init__.py` and add a dated entry below. Dated entries record when each change was made and are kept as historical record.
+**Current: version 1.4.1 in development (build 2026-12-21i), on top of 1.4.0 (in final review, build 2026-12-10f); last release 1.3.0 — 2026-11-24 (build 2026-11-24c)** · schema revision 11. Version 1.0.0 (build 2026-10-20) is frozen. Later changes are released as incremental updates (1.0.1, 1.0.2, …); for each, update `__version__` and `BUILD_DATE` in `pdf_forensics/__init__.py` and add a dated entry below. Dated entries record when each change was made and are kept as historical record.
+
+## Version 1.4.1 — in development
+
+Spreadsheets an examiner can work in. Database schema revision 11
+(additive: three columns on `timeline_events`; older databases are migrated
+on open, and their flags show "not recorded (analysed before v1.4.1)").
+
+### Build 2026-12-21i: copy the graph's path from the Share steps
+User request: copy the paths from the graph to paste into the
+application's export window.
+- Share… step 3 shows this graph's full path with **Copy this graph's
+  path**, and in a group graph the set's index page with **Copy the set's
+  path** (every group graph it lists is exported with it). Windows paths
+  are given with backslashes (C:\...), as the file dialog shows them.
+- The export window's Graph box says it takes a pasted path, and accepts
+  one in quotes (as Windows' "Copy as path" gives); the package folder
+  still defaults to the graph's folder.
+- Checked in headless Chrome on a synthetic group graph: each button
+  copied the full path; the Windows conversion checked on a sample
+  C:/ path. Test: `tests/test_graph_share_ui.py`.
+
+### Build 2026-12-21h: Share in the graph; the group index opens in a new tab
+User requests.
+- **Share… in the graph's top bar** opens the steps to send the graph to
+  someone: save the view (Save view now, with the file name it will
+  have), then on the application's Graph screen Export a graph for
+  sharing…, select this graph (its file and folder are given; for a group
+  graph, also the set's index page, to share the whole set), Add… the view
+  file, keep the full-size images and the zip, and the recipient's View →
+  Load view…. Copy these steps puts them on the clipboard. The package
+  itself is still made by the application: a page opened from disk cannot
+  read the images or write a zip. `graph/share_ui.py`; `views_ui.py`
+  exposes `viewFileName`.
+- **The group badge ("Group 11 of 417 · index") opens the index in a new
+  tab.** It opened in the same tab, losing the graph's filters,
+  exclusions and report images without warning. The index link in the
+  Documents pane opens in a new tab too. Graphs made before this build
+  keep the old behaviour; generate them again.
+- Checked in headless Chrome on a synthetic group graph: the badge opened
+  the index in a new tab and the graph tab stayed where it was; the steps
+  named the graph, its folder and the index page; Save view now
+  downloaded the view file named in step 1; Escape closed the steps.
+  Tests: `tests/test_graph_share_ui.py`; `tests/test_graph_groups.py`
+  updated.
+
+### Build 2026-12-21g: the largest group and the documents on their own, given separately
+User report on build 2026-12-21f (12,000-document case): lowering the
+widely-shared threshold raised the number of graphs and the size given as
+"the largest", which looked backwards. The counts were right: each image
+left out is a link removed, so the case splits into more groups and more
+documents are left sharing nothing. But "the largest" was the larger of
+the largest group and the graph of documents on their own, given without
+saying which. Leaving out more images can only split groups, so a
+"largest" that grows is the documents-on-their-own graph (in All
+Placements it also holds every image repeated within one document; about
+10,000 nodes in that case).
+- The per-group question gives both: the largest group graph and the graph
+  of documents on their own, each with its nodes and links, and says which
+  of them would be large.
+- The large-graph warning, its suggestions (with one graph per group) and
+  the log line name the two separately too, marking the large one(s).
+- `graph/sizing.py`: `group_parts_text`; `group_plan` gains `group_large`
+  and `singles_large`. Test: `tests/test_graph_group_offer.py`.
+
+### Build 2026-12-21f: leaving out widely shared images is the user's own choice in the per-group question
+User report on build 2026-12-21d: choosing one graph per group also left
+out images shared by more than 20 documents, without asking. The two are
+now separate choices.
+- The question has a checkbox and number, "Leave out images shared by
+  more than N documents", the same setting as Widely shared images. It
+  starts as set on the Graph screen (ticked or not, with the number there)
+  and is never ticked for the user.
+- The figures of both answers (number of group graphs, the largest, the
+  whole-case graph, images left out) follow the checkbox and number as
+  they change. One graph per group is unavailable when the documents would
+  form a single group with that setting; an invalid number disables both
+  answers until corrected.
+- When the documents split into groups only once widely shared images are
+  left out, the question says so, and leaves the box as it was.
+- The answers set both options on the Graph screen and are logged with
+  counts only (the threshold, and whether it was changed in the question).
+- `graph/sizing.py`: `group_plan`, `group_offer` (no automatic threshold),
+  `offer_intro`, `per_group_text`, `whole_text`, `wide_line`,
+  `offer_log`; `gui/group_prompt.py`: the question (replaces
+  `widgets.ask_choice`). Tests: `tests/test_graph_group_offer.py`, with
+  the dialog run against a small fake of tkinter.
+
+### Build 2026-12-21e: every character can be typed in a graph's boxes (fix that works)
+User report: in build 2026-12-21c, underscores still could not be typed in
+a graph's file-name filter, and + and - still zoomed the graph. The 21c
+guard stopped keys at the document, but vis-network's key handler
+(keycharm) listens on the window in the capture phase, which runs before
+any listener of the page, and cancels + = - _ [ ], the arrow keys and Page
+Up/Down. The 21c check used a stand-in library whose key handler listened
+in the bubble phase, so it passed without testing the real behaviour.
+- `graph/visualization.py`: the graph is made with
+  `interaction.keyboard = {enabled: true, bindToWindow: false}`, so
+  keycharm listens on the graph's own frame, not the window. Typing in any
+  box, and moving the cursor in it with the arrow keys, is no longer
+  intercepted.
+- `graph/layout_ui.py`: clicking the graph gives it the focus, so the
+  keyboard still zooms and pans after a click on the graph. The 21c guard
+  is removed.
+- Checked in headless Chrome on a user's graph page with a stand-in that
+  models keycharm (capture phase, keys cancelled). Before: "a_b+c-d=e[f]g"
+  came out "abcdefg" in all six search boxes, with and without the 21c
+  guard. After: all six hold the full text; no key reaches the graph while
+  typing; after a click on the graph, + - arrows and Page Up zoom and pan.
+  The real vis-network library could not be loaded here (no network), so
+  this is still to be confirmed in a browser.
+- Graphs made before this build keep the old behaviour: generate them
+  again. Test: `tests/test_graph_keys.py` (rewritten).
+
+### Build 2026-12-21d: one graph, or one per group? asked when it matters
+User request: one graph per group should be the default when the
+whole-case graph would exceed the large-graph limits. Whether it would is
+known only at Generate (it depends on the database, list, scopes, version
+grouping, page nodes and threshold), so Generate asks.
+- Asked only when "One graph per group of documents that share images"
+  has not been set in the session (by the user, or by an earlier answer),
+  the whole-case graph would be large (over 3,000 nodes or 10,000 links),
+  and grouping gives two or more graphs. An explicit choice always wins.
+- The question gives the figures for the current settings: the whole
+  graph's size; the number of group graphs, the documents on their own,
+  and the largest group graph; and why one would pick each (quicker to
+  read and nothing lost between groups, or one place where a filter or
+  saved view covers the whole case). Buttons: One graph per group
+  (default), One graph for the whole case, Cancel.
+- With no threshold set, groups often stay joined through logos; if the
+  largest group is still large (or there is no split), the offer uses the
+  threshold of 20 documents when that gives a smaller largest graph, says
+  so, and ticks the option if chosen.
+  (Changed in build 2026-12-21f: the threshold is now the user's own
+  choice in the question.)
+- The answer sets the option on the Graph screen (asked once) and is
+  written to the Generation Log and the session log with counts only.
+  After "whole case" the large-graph warning is not shown a second time;
+  after "per group" it is shown if the largest group graph is still large.
+- `graph/sizing.py`: `group_offer`, `offer_text`, `offer_log`;
+  `gui/widgets.py`: `ask_choice` (a three-button question). The CLI is
+  unchanged (`--groups` stays explicit). Test:
+  `tests/test_graph_group_offer.py`.
+
+### Build 2026-12-21c: every character can be typed in a graph's boxes
+User report: in a graph's filters, an underscore in a file name was
+ignored, and + or - zoomed the graph instead of being typed. vis-network's
+keyboard navigation listens on the whole window for + = - _ [ ] (zoom),
+the arrow keys and Page Up/Down (pan) and swallows them, wherever the
+cursor is. The searches themselves match any character literally.
+- `graph/layout_ui.py`: a key typed in a text field (input, textarea,
+  select or editable text) stops at the document, before the window, so
+  it is typed instead; Escape still closes menus and panes. Keyboard
+  navigation of the graph works as before when no box has the cursor.
+- Applies to every box in the page: the filter searches and dates, the
+  Documents pane search, a saved view's notes, the report pane.
+- Checked in headless Chrome: "a_b+c-d=e[f]g" typed into every filter
+  search box and the Documents search comes out whole (without the fix:
+  "abcdefg"). Test: `tests/test_graph_keys.py`.
+
+### Build 2026-12-21b: nodes not hidden behind one another
+User report: in a graph, many nodes lay exactly on top of others, six or
+more at a time, with nothing to show that any lay behind. Nodes linked to
+exactly the same documents feel the same forces in the layout and settle
+on one spot (an image found only in a document and its prior versions; a
+prior version that adds no image); the layout is frozen after 300 steps,
+before its mild overlap avoidance (0.2) separates them.
+- After every freeze of the layout (the first layout, Reset layout, nodes
+  brought back), a pass moves apart only the overlapping dots: piles on
+  one spot open as a sunflower around the top node, then overlapping
+  pairs push apart (summed and capped per step, up to 80 steps).
+  - Up to 1,000 visible nodes (user's choice): dots separated completely,
+    4 pixels apart; a pile of seven becomes a rosette about four dots
+    across.
+  - Above 1,000: piles fanned, centres at least 0.6 of a radius apart, so
+    the graph stays compact.
+  Hidden (filtered) nodes are not moved; nodes the examiner drags stay
+  where they are put until Reset layout.
+- Wherever dots still overlap by more than half, the top dot of the pile
+  carries a blue "+N" badge (N nodes under it; blue so it is not read as a
+  risk colour), and the counter adds "P pile(s) hiding N node(s)".
+- `graph/overlap_ui.py`; tests `tests/test_graph_overlap.py`. Checked in
+  headless Chrome with a stand-in graph library: 300 nodes on one spot are
+  separated in 40 ms with no overlap; 2,400 nodes in 150 ms.
+
+### Build 2026-12-21: dates at the ends of the calendar
+User report: triage of a 12,000-file case ran to the end, then wrote no
+workbook; the Processing Log's last line was "Error: year must be in
+1..9999, not 0". One file's Info date was in year 0 (D:0000...). The new
+Created (UTC) / Modified (UTC) columns (build 2026-12-18) parsed it with
+`graph/filters.parse_pdf_date`, which raised instead of returning
+"unreadable"; the error ended the whole workbook.
+- `graph/filters._finish`: a year outside 1-9999 is unreadable ("no such
+  year"); a date that its time zone carries past 0001-01-01 or 9999-12-31
+  is unreadable ("out of range in UTC"); values are written with a
+  four-digit year on every platform. The same parser feeds the graphs'
+  date filters, so 1.4.0 graph generation stops the same way on such a
+  document (1.4.0 is affected; this fix is in 1.4.1).
+- `analysis/timeline._parse` and `_exif_with_offset`: the same dates at
+  the ends of the calendar are unparseable instead of an OverflowError
+  (which skipped the document's timeline, logged "Timeline analysis
+  failed").
+- Triage: a date that still cannot be read never stops the workbook; a
+  date before 1900, which Excel cannot hold, leaves the UTC cell blank
+  ("before 1900 (Excel cannot show it)" in Date timezone) with the raw
+  value kept. The Timeline Analysis workbook keeps such a UTC date as
+  text.
+- Tests: `tests/test_date_edges.py`.
+
+### Build 2026-12-18e: export a graph for sharing
+User request: a button that makes a graph ready to send to an investigator,
+with everything it needs managed by the application. Before, a graph page
+loaded its drawing library from the web (no connection, no graph), and
+"Open image in new tab" linked to the examiner's extracted-images folder
+(on another computer, only the 200-pixel preview).
+- **Graph screen → Export a graph for sharing…** (and the command
+  `share-graph GRAPH [-o DIR] [--add FILE ...] [--no-images] [--no-zip]`):
+  choose a graph, or the index page of a set of group graphs; add saved
+  views and reports made from it; choose where to write. The package
+  (`<name>_shared/`, and a zip of it by default) holds:
+  - the page(s), with vis-network built in from the local copy that ships
+    with pyvis, so they open offline (the README says whether it matches
+    the copy the page loads from the web, by its integrity hash); for a
+    set of group graphs, the index and every group page in the same
+    folders as the original;
+  - the full-size images the pages link to (`images/<MD5>.<ext>`) and the
+    conversions for viewing (`images/viewing/<MD5>.png`), with the links
+    rewritten to point inside the package; the viewer names the file in
+    the package, not the examiner's folder;
+  - `views/` and `reports/` for the files added;
+  - `README.txt` (how to open, what is inside, how to load a view, that it
+    is case material) and `MANIFEST.txt` (MD5 and SHA-256 of every file).
+  The original graph is not changed; a second export does not overwrite
+  the first (`_shared_2`). The page template also loads Bootstrap's style
+  sheet from the web; the copy carries offline equivalents of the base
+  rules the graph relies on, so it looks the same without a connection.
+  Only counts and the zip's SHA-256 are written to the session log.
+- `graph/share.py`; GUI `open_share_dialog`; CLI `_cli_share_graph`.
+  Tests: `tests/test_graph_share.py` (single graph, group set, no images
+  or library, CLI). Checked in headless Chrome with every web request
+  blocked: the exported page draws.
+
+### Build 2026-12-18d: screens kept clear of the taskbar
+User report: on the Analysis, Graph and Reports screens the status bar at the
+bottom was partly under the Windows taskbar. The window height was clamped
+to the screen height less 80 pixels and its top placed a quarter of the way
+down, without counting the title bar, which Tk's geometry leaves out.
+- Each screen is now sized and placed inside the desktop work area (on
+  Windows, SPI_GETWORKAREA: the screen less the taskbar, wherever it is
+  docked), counting the title bar and borders (measured once the window is
+  shown; 40 pixels before), with an 8-pixel margin. A screen taller than
+  the room left is shortened; its controls already scroll, with the main
+  button kept visible, so nothing is lost.
+- `pdf_forensics/window_placement.py` (`work_area`, `chrome_height`, `fit`);
+  `gui/app.py` `center_window`. Tests: `tests/test_gui_placement.py`.
+
+### Build 2026-12-18c: two photo-date checks, each naming the dates compared
+User request: tell apart a photo dated after the document's last
+modification from one dated after its creation but not after its last
+modification, and say which date the photo is later than.
+- **Photo taken after last modification** (`photo_after_document`, label
+  renamed from "Photo taken after document"): the EXIF DateTimeOriginal or
+  DateTimeDigitized is later than the document's last recorded modification
+  (latest of Info ModDate, XMP ModifyDate, XMP MetadataDate in the current
+  file), or than its creation date when no modification date is recorded.
+  Scored as before (verdict INCONSISTENT, TIMELINE_INCONSISTENT +20).
+- **Photo taken after creation, before last modification**
+  (`photo_after_creation`, new): later than the creation date (earliest Info
+  CreationDate or XMP CreateDate of any revision) but not later than the
+  last recorded modification. Flagged for review only (user's decision):
+  the rows show FLAGGED with this Check, but on their own they leave the
+  verdict CONSISTENT, add nothing to the risk score and are left out of the
+  TIMELINE_INCONSISTENT finding; the summary row counts them separately.
+  `timeline.REVIEW_CHECKS`; issues carry `review`.
+- **Messages** name the photo's date, the document date it is compared with
+  (source, field, revision, raw value and UTC), and the gap in hours (and
+  days from 48 hours); the first also gives the gap to the creation date.
+- Workbook: How to filter recipe for each check; Glossary entries; the
+  Status entry says CONSISTENT may include flags for review only. No
+  caveats about alternative explanations in the spreadsheet (user's
+  decision); they are in the Technical Reference Guide 4.5 Limitations,
+  with a pointer from 02a 2.21 and a plain description in 02b 2.22.
+- Six synthetic test PDFs (three of each case) supplied separately with
+  their expected results. Tests: `tests/test_timeline_checks.py`
+  (PhotoChecks).
+
+### Build 2026-12-18b: graphs say why a listed document is not drawn
+User test of a group graph (all placements): clicking a document in the
+Documents pane said it was excluded and to restore it from the Excluded
+pane, which listed no documents. Filters and "exclude low-risk images" had
+been used; the steps could not be reproduced, here or by the user. In the
+group graph as written all 15 documents are drawn, each sharing images
+with another document's lineage.
+- **The message names the actual reason** (`graph/notdrawn_ui.py`), in the
+  page instead of a browser alert: excluded (by the examiner, or Hide prior
+  versions that add nothing); all its images excluded, so it was taken out
+  with them; hidden by the filters in force; or not drawn with no record of
+  why. It offers Bring it back (the document, or its images) or Open
+  Filters.
+- **Excluded pane, Documents tab:** documents not drawn without being
+  excluded are listed after the excluded ones, under "Not drawn", with the
+  reason and Bring it back… (the message first). The Documents and total
+  badges count them. The Graphed list marks each document not in the view
+  (excluded, not drawn, hidden by filters).
+- **Reports** made from the graph state how many documents were not drawn
+  because all their images were excluded, and any with no record.
+- **Copy details** (in the message for "no record", and in the Excluded
+  pane): a JSON summary for diagnosis with the tool version and build,
+  group, node counter, counts drawn, hidden and excluded, filter fields in
+  use and how many values (not the values), documents not drawn by analysis
+  ID and reason, and the last 20 actions in the tab with the counts after
+  each. No file names, paths or metadata values. (A graph page cannot write
+  to the application's Generation Log, so this takes its place.)
+- Guides: 03a section 8.5, 03b section 6, Technical Reference Guide 16.7.
+  Tests: `tests/test_graph_notdrawn.py`; checked in headless Chrome with a
+  stand-in graph library (the real one is not reachable offline here).
+
+### Build 2026-12-18: help, glossary, triage views and review columns in the workbooks
+User request after the question "which report lists images whose EXIF date
+is after the PDF's date?" (Timeline Analysis, check "Photo taken after
+document").
+- **All three workbooks** (Timeline Analysis, Document Risk Overview,
+  triage) now have:
+  - the data as an **Excel table** (filter arrows, totals, a named source
+    for PivotTables; the comments sheet too). pdf-metadata keeps a plain
+    filter: hundreds of columns, too wide for a table;
+  - **Review** (Not reviewed, Explained, Of concern, Needs follow-up) and
+    **Examiner notes** columns;
+  - a **print layout**: landscape, one page wide, heading row repeated,
+    page numbers;
+  - **Triage views**: counts made when the workbook is written (they do
+    not follow filters);
+  - **How to filter**: filtering basics, recipes for common questions and
+    PivotTable recipes, with the steps to make one (openpyxl cannot write
+    live PivotTables, so none are prebuilt);
+  - **Glossary**: every column and the values it can hold.
+  The data sheet stays first and active with its stamp in A2, so the Case
+  Index still reads it.
+- **Timeline Analysis:**
+  - new columns **Row type** (Summary/Timestamp), **Check** (which check
+    flagged the timestamp, e.g. "Photo taken after document"), **Gap
+    (hours)** (how far apart the two dates compared are) and **Time zone
+    could explain** (Yes when a date without a timezone is within 14 hours
+    of the other: possibly a local-time artefact, not a conflict). Also in
+    the HTML report.
+  - the "DateTimeDigitized before DateTimeOriginal" flag has its own check
+    code, `photo_digitised_before_taken`.
+  - `analysis/timeline.py` `CHECKS`, `PAIR_CHECKS`, `check_columns`;
+    `database.py` migration; `reports/queries.py` `_query_timeline`.
+- **Document Risk Overview:** new column **Categories with findings**
+  (comments not counted; EOF Markers only when there is more than one).
+  Triage views: documents by score range, findings by category, the most
+  common combinations of categories, the 25 highest scores.
+- **Triage workbook:** new columns **Created (UTC)**, **Modified (UTC)**
+  (real dates that sort and filter as dates; no timezone taken as UTC) and
+  **Date timezone**. Triage views: the case at a glance, by producer,
+  creator, PDF version, year created and encryption status. How to filter
+  includes making a path list for From list or Documents in a list. A
+  re-run rewrites the workbook, so Review and notes are best kept in a
+  copy.
+- `reports/xlsx_help.py` (new) holds the shared pieces. Tests:
+  `tests/test_timeline_checks.py`, `tests/test_workbooks_141.py`.
+
+## Version 1.4.0 — in development
+
+Graphs for large cases. No database schema change (revision 10).
+
+### Build 2026-12-10f: PDF version filter
+User request after 2026-12-10e.
+- **Filters → PDF version.** The version in effect for each document: the
+  Catalog /Version where it is later than the header's version, otherwise
+  the header's (ISO 32000-2:2020, 7.7.2, Table 29); "(blank)" when neither
+  is recorded. Values as recorded, so an impossible version (such as 1.9)
+  shows as itself. Same logic as the other fields (OR within, AND across,
+  counts, search), saved in views (`pdfver`) and stated in reports.
+- **Document tooltips** add "PDF version: 1.7 in effect (header 1.4;
+  Catalog /Version 1.7; XMP 1.4)". XMP pdf:PDFVersion is shown but not used
+  for matching; disagreements remain reported by Version Anachronism.
+- `filters.version_in_effect`; facts read from `pdf_metadata` (`catalog`
+  `pdf_version_header`, `catalog` `Version`, XMP pdf:PDFVersion). Tests
+  added; checked in headless Chrome.
+- **Guides:** 03b section 7 and limitations, 03a sections 3.4, 8.6, 10.2
+  and 11, Getting Started and the Technical Reference Guide (16.7) describe
+  it; the release notes draft lists it.
+
+### Build 2026-12-10e: guides for 1.4.0; group in saved view names; document tooltips
+User test of 2026-12-10d: the workflow is right as it is.
+- **Saved views** made in a group graph are named with the group by
+  default, e.g. `cross_document_group-9-of-13_view_2026-12-10.json` (the
+  graph of documents on their own: `_on-their-own`).
+- **Document tooltips** now give the full path, the prior-version number,
+  the creation and modification dates from Info and XMP (UTC, or "no time
+  zone", "date only", "unreadable", each with the value as recorded) and
+  the author, producer and creator.
+- **Documentation for 1.4.0:**
+  - Graph Report Reference, plain-language (03b): rewritten (making
+    graphs, the window, the Documents pane, exclusions, filters, saved
+    views, full-size images, large cases, the report, patterns).
+  - Graph Report Reference, technical (03a): new sections on options and
+    lists, the data model without page nodes, layout, page layout and
+    controls, coverage, filters (date kinds and matching), saved views
+    (file format), full-size images, widely shared images, group graphs and
+    the size check, the report; validation steps for dates, widely shared
+    images and full-size images. The layout parameters given in 1.3.0
+    (spring length 150, damping 0.09, 2,000 iterations) were wrong and are
+    corrected (120, 0.9, 300).
+  - Getting Started (00): new section 6, Large Cases: Triage, Then Chosen
+    Lists; the Graph Analysis entry describes the new options.
+  - HTML Reports, technical (02a 2.22) and plain-language (02b 2.23 and
+    the overview table): Images Removed Between Versions.
+  - Technical Reference Guide (version 1.3 of the guide): 16.7 adds the
+    new report, graphing large cases and reading what a graph covers.
+  - RELEASE_NOTES: a draft of the 1.4.0 notes.
+- The intermittent hang of a worker-crash test in the full suite (noted in
+  12-10b) did not recur in four further runs; it remains under watch.
+
+### Build 2026-12-10d: groups open in a new tab
+- **Index page:** clicking a group opens its graph in a new tab; the
+  index stays open in its own tab.
+
+### Build 2026-12-10c: index columns; option label wraps
+User test of 2026-12-10b.
+- **Index page:** the group table has Documents (not counting prior
+  versions), Prior versions and Total columns, in place of "(386 in all,
+  with prior versions)" in the list of documents; the list shows current
+  documents first. The summary gives documents and prior versions
+  separately. "Group 1" no longer wraps.
+- **Graph Analysis:** "One graph per group of documents that share images
+  (with an index page)" wraps onto a second line instead of running past
+  the column.
+
+### Build 2026-12-10b: one graph per group of documents; screen size; clearer counts
+User test of 2026-12-10 (325-file case): the large-graph warning, the live
+count and the threshold work.
+- **One graph per group of documents that share images** (Graph Analysis
+  → Scope: "One graph per group of documents that share images (with an
+  index page)"; off by default; command line `graph --groups`).
+  - A group is the documents linked by shared images, directly or through
+    other documents of the group, found after the scope and the
+    widely-shared threshold (so leaving out a logo shared by everything
+    splits a case into the groups that matter). With prior versions
+    grouped, a document and its versions are always in the same group.
+  - The index page is written where the single graph would be (so the case
+    index lists it); the group graphs go in a folder beside it
+    (`…_groups/group-001.html`, numbered from the largest). Documents that
+    share no image with another document (all-placements and cross-page
+    scopes) are together in one graph, `group-singles.html`.
+  - Index page: the groups by size (documents, images, cross-document and
+    high-risk images, nodes, links, the first documents), a search box
+    that finds the group of any document by name or path, and what the
+    set leaves out, with reasons: images left out as widely shared (with
+    thumbnails), files not graphed, identical copies, documents with
+    nothing to show.
+  - Each group graph has a blue "Group 3 of 45 · index" badge (a link back
+    to the index). Its Documents pane lists its own documents; the other
+    tabs give the set's counts and point to the index. Its reports say
+    which group it is and list its documents. Its left-out badge and pane
+    show only the left-out images in its own documents ("3 of the 11 …").
+    Saved views record the group and say when applied to another.
+  - The size check and warning judge the largest group graph; the
+    warning's suggestions now include one graph per group, with the size
+    of the largest.
+- **Graph Analysis screen** 1180 × 1000 (was 1060 × 790; clamped to the
+  screen) and its options column 480 wide, so every option, the widely
+  shared threshold included, shows without scrolling on a 24-inch screen
+  and "documents" is no longer cut off.
+- **Badge:** "Images left out: 11 widely shared" (was "Left out: 11 …").
+- **Counts agree:** the pane and the Generation Log counted documents left
+  with nothing to show one per version, where the graph screen counts a
+  document with its prior versions as one (136 against 350 in the user's
+  test). Both now use the screen's count, with "(350 counting each prior
+  version separately)" where they differ.
+- New: `graph/groups.py`. `generate_scope` split into loading and a render
+  step shared by single and group graphs. Tests:
+  `tests/test_graph_groups.py` (groups after the threshold; versions with
+  their document; documents on their own; counted sizes equal the graphs
+  written; index and group pages). Headless Chrome: index search, links
+  to groups and back, the Documents pane and report of a group graph.
+
+### Build 2026-12-10: leave out widely shared images; large-graph warning
+User test of 2026-12-09g: everything works as expected.
+- **Leave out widely shared images** (Graph Analysis → "Widely shared
+  images"; off by default): "Leave out images shared by more than [N]
+  documents", N of 2 or more, 20 to start. With prior versions grouped, a
+  document and its versions count as one. Beside the field, a live count
+  as N changes: "Leaves out 6 image(s); 271 document(s) linked to others
+  only through them" (counts read once per database and document set, in
+  the background).
+  - The graph's top bar shows an amber "Left out: 6 widely shared" badge;
+    it opens a pane listing the images with thumbnails, documents,
+    placements and pages, and "Open image" (the new tab, which says the
+    image was left out).
+  - Documents left with no image in scope are listed in Documents → No
+    images with the reason ("only images shared by more than 20
+    documents, left out of this graph").
+  - Reports state the threshold on the cover and list the images left
+    out at the end ("Left out as widely shared"); the Nothing to show
+    table gains a Reason column.
+  - Generation Log: the count before generating and, per graph, "Left out:
+    N image(s) … D document(s) had no other image in scope" (yellow).
+- **Large-graph warning.** Before generating, each graph's size is counted
+  (nodes and links, with the page and widely-shared settings) and logged
+  ("Expected cross_document: 2,863 nodes …"). Past about 3,000 nodes or
+  10,000 links a warning lists the large graphs and, for the largest,
+  what would make it smaller, each with the size it would give: the
+  cross-document scope, hiding page nodes, leaving out images shared by
+  more than 20 documents (or half the current threshold), or a smaller set
+  of documents. "Generate anyway?" defaults to No; declining generates
+  nothing. The counted sizes are those of the graphs made (checked
+  against the graph builder for every scope, page setting and threshold).
+- Command line: `graph --leave-out-shared-over N`; the expected size and,
+  for large graphs, the warning and suggestions are printed (no prompt).
+  The command now uses the same generator as the window.
+- Performance log (counts only): `graph_size` per scope,
+  `graph_large_warning`, `graph_large_declined`.
+- Fixed: a missing full stop in the coverage sentence ("… not graphed.
+  Each is listed …").
+- New: `graph/sizing.py`, `graph/wide_ui.py`. Tests:
+  `tests/test_graph_wide.py` (sizes equal the builder's; the threshold,
+  live count and left-out documents; the generated page). Headless
+  Chrome: badge, pane, the new tab for a left-out image, the Documents
+  pane reason and the report.
+
+### Build 2026-12-09g: open an image in a new tab; saved views; the view behind each report item
+User test of 2026-12-09f: View menu and filter counts fixed.
+- **Right-click an image → "Open image in new tab"** shows it at full size,
+  fitted to the window (click for actual size), with its MD5, format,
+  dimensions, where it was opened from and where it is used.
+  - The full-size image comes from the analysis's extracted-images folder
+    (beside the database). Files are matched **by MD5**, not by name:
+    extracted files are named by page and image number in a folder named
+    after the document, so documents with the same name, or a document and
+    its prior versions, can share names. Only files of a matching size are
+    hashed; the folder is indexed once per run for all graphs.
+  - Formats a browser cannot show (JPEG 2000, JBIG2, TIFF, PAM/PNM, CMYK
+    JPEG) are converted to PNG for viewing, into `<graph>_viewing` beside
+    the graph; the tab says it is a conversion and names the original
+    (whose MD5 is the image's). Where conversion is not possible (e.g.
+    JBIG2) or no file was found (images not extracted to disk), the tab
+    shows the graph's preview enlarged and says why.
+  - Links are relative to the graph and absolute, so a case folder moved
+    as a whole still works. Generation Log: "Full-size images: N of M
+    found …". CLI: `graph --images-dir` (default: beside the database).
+- **Search matches marked** in the Filters pane's Documents field and the
+  Documents pane: the match is highlighted in the name, and "matched in
+  path" is shown when only the full path matched.
+- **Saved views** (View → "Save view…", "Load view…"; filters stage 2). A
+  view holds the filters, the exclusions (images by MD5, documents by
+  document MD5, "Hide prior versions that add nothing") and the images
+  added to the report, each with the view it was added under. It is a
+  readable JSON file (default name `<scope>_view_<date>.json`); it holds
+  case data, so keep it with the case material.
+  - Loading replaces the current view (asking first if anything is set)
+    and works on any graph. A notice says what was applied: a view saved
+    from another graph (scope, grouping, database or document set) says
+    so; filter values, documents and images not in this graph are
+    reported, not dropped (filter values stay and match nothing;
+    exclusions and report images are carried and saved again).
+- **The view behind each report item.** When an image is added to the
+  report, the view in force is recorded. The report cover lists each
+  distinct view as a numbered set (filters with values, exclusions, prior
+  versions hidden); each image says which set it was added under and
+  "appears in 3 of the documents shown (7 in this graph)". A loaded view
+  is named with its SHA-256 and what did not apply.
+- Tests: `tests/test_graph_fullsize.py` (MD5 matching, size decoys,
+  conversion, missing folder); page checks. Headless Chrome: the new tab
+  for found, converted, unconvertible and missing images; saving a view
+  and loading it into the same graph (identical state) and into another
+  scope (notices, carried items, report sets).
+
+### Build 2026-12-09f: View menu over open panes; filter counts clear of the scroll bar
+User test of 2026-12-09e: filters work.
+- **The View menu opened behind the Documents, Filters and Report panes**
+  (only a gap in the red line showed where it was); it showed only with
+  Excluded open. The toolbar was on the same layer as those panes, which
+  come later in the page. The toolbar is now above every pane and the tab
+  strip.
+- **Filters: counts beside values were partly under the scroll bar.** Room
+  is now kept for the scroll bar in each value list.
+
+### Build 2026-12-09e: Filters pane (stage 1); Clear all exclusions
+- **View → "Clear all exclusions"** brings back every excluded document and
+  image in one batch (and ends "Hide prior versions that add nothing").
+  Images added to the report, and filters, stay as they are.
+- **Filters tab** (on the right-hand strip, above Excluded). Filters hide
+  documents without removing them; nothing is regenerated.
+  - **Date (UTC):** creation or modification date, From/To to the minute,
+    both ends inclusive. Info and XMP dates are both read; a document
+    matches if either does. Dates are converted to UTC from their recorded
+    offset and never guessed at. Three options, each with its count:
+    dates with no time zone (compared as if UTC; date-only values match
+    only ranges of whole days), documents with no date, and dates that are
+    unreadable or incomplete (e.g. +24'00, 30 February, a year only). The
+    pane lists the matching dates in UTC and as recorded, with the source.
+  - **Author, Producer, Creator:** values from Info or XMP (dc:creator,
+    pdf:Producer, xmp:CreatorTool); "(blank)" = absent or empty in both.
+    Each list has a search box; counts reflect the other filters.
+  - **Documents:** by name (path on hover), with their versions.
+  - OR within a field, AND across fields. With versions grouped, a
+    document and its versions show if any of them matches. An image shows
+    while any of its documents shows.
+  - "Remove all filters" clears filters only, not exclusions. Filters
+    apply to what exclusions leave, and are re-applied when exclusions
+    change. The graph always opens unfiltered.
+- **Filtered indicator:** an amber line at the bottom left ("Filtered: 1
+  author · 3 of 7 documents shown") opens the pane; the Filters tab turns
+  amber while filters are active. The node counter counts what is shown.
+- **Reports** state the filters in force (with the values chosen) and how
+  many images and documents the examiner excluded.
+- New: `graph/filters.py` (date reading, document facts), `graph/
+  filters_ui.py`. Tests: `tests/test_graph_filters.py` (dates, facts from a
+  synthetic case); page checks; filters, exclusions and Clear all
+  exclusions checked in headless Chrome against a stand-in graph.
+- Still to come: saved views (filters, exclusions and report selection in a
+  file) and report counts per filter.
+
+### Build 2026-12-09d: a steadier layout; excluding a document with all its versions
+Build 2026-12-09c on the 325-file case, cross-document graph (2,863 nodes,
+12,477 links): excluding all low-risk and then all mid-risk images was
+almost instant (1,080 nodes, 4,034 links left). Nodes kept moving, sometimes
+fast enough to make right-clicking hard.
+- **Layout freezes after the first arrangement, every time.** On large
+  graphs the first arrangement could finish before the page's own script
+  was listening for it, and the layout then never stopped moving. If no
+  progress is seen for 3 seconds, the layout is now frozen anyway.
+- **Bringing nodes back moves only those nodes.** Nodes already placed are
+  held where they are while the returning ones settle (1.5 s), then
+  released; before, the whole graph drifted. "Reset layout" still lets the
+  whole graph move, on request.
+- **Right-click a document → "Exclude this document and all its versions
+  (N)"**, shown when more than one version of it is in the graph; one batch,
+  from any version. Works whether or not versions are grouped (each
+  document now records its current version, `family`).
+- **Excluded → Documents:** prior versions are labelled "(prior vN)", sorted
+  under their document, and a document with several excluded versions has
+  "Add all N excluded versions to graph".
+- Tests: document families (`tests/test_graph_pages.py`); excluding and
+  restoring a family checked in headless Chrome against a stand-in graph.
+
+### Build 2026-12-09c: bulk actions in one batch
+Build 2026-12-09b on the 325-file case, all-placements graph (7,001 nodes,
+22,444 links): "Exclude all version-reuse images" was still frozen after a
+minute. The graph library re-indexes and redraws the network on every add
+or remove, and bulk actions removed (or added) one node at a time:
+thousands of full re-indexes.
+- Bulk exclusions (version reuse, a risk tier, cross-doc, hide prior
+  versions) work out everything to remove first (images, then pages and
+  documents left with nothing) and remove it in **one call**
+  (`excludeImagesBatch`, `excludeDocumentsBatch`).
+- Bulk inclusions (version reuse, a risk tier, cross-doc, include all, show
+  all prior versions) collect every node and link to add and add them in
+  **one call each** (`batchDataSets`); node positions are read once.
+- The Excluded pane's list is drawn only while the pane is open (and when it
+  is opened), and at most 300 images, highest risk first, with a note of
+  how many more there are.
+- Checked in headless Chrome against a stand-in graph that counts calls, in
+  both layouts (2,601 and 4,401 nodes): each bulk action makes one remove
+  or one add call; excluding and including in every way returns the graph
+  to exactly its starting counts.
+
+### Build 2026-12-09b: bulk actions on large graphs; node counter
+Build 2026-12-09 on the 325-file case: "Exclude all version-reuse images"
+left the graph frozen for over a minute.
+- **Cause:** every bulk exclusion (version reuse, a risk tier, cross-doc,
+  hide prior versions) rebuilt the Excluded pane, thumbnails included,
+  after each image or document, so the work grew with the square of the
+  number of images. Restoring scanned every original link for every image
+  restored (and again for every page). In headless Chrome, rebuilding the
+  pane after each of 500 images took 2.4 s, growing to about 40 s for
+  2,000.
+- **Fix:** bulk actions update the pane once at the end; restoring looks up
+  links through an index built once (`origEdgesOf`) and re-adds only the
+  links of the nodes restored. On a synthetic graph of 2,601 nodes and 6,600
+  links (headless Chrome, stand-in graph): exclude 2,000 version-reuse
+  images 0.6 s, include them 0.05 s; hide 400 prior versions 0.3 s.
+- **Node counter**, bottom left of the graph: "Showing 2,201 of 2,601 nodes
+  (200 documents, 2,001 images) · 2,200 links", kept up to date as images
+  and documents are excluded and restored (pages counted when shown).
+
+### Build 2026-12-09: pages on links instead of page nodes (default)
+Page nodes were 52–81% of the nodes of the measured graphs (cross-document
+graph of the 325-file case: 15,453 nodes, of which 12,590 pages; without
+page nodes 2,863).
+- **Default:** each document links straight to its images, one link per
+  document and image, labelled with the pages it is on ("p.3, 7, 12", more
+  than four as "p.1, 2, 3, 4 +5"); hovering gives the full list, the image
+  labels and the prior version. Links from prior versions stay dashed.
+  Link labels follow the graph's usual rule and are drawn once zoomed in
+  far enough to read them.
+- **Graph Analysis → "Show pages as separate nodes"** (off by default;
+  command line `graph --show-pages`): the 1.3.0 layout, a node per page.
+- Image classification (risk, cross-document, version reuse, removed
+  later) is the same in both layouts.
+- Excluding and restoring images and documents, "Hide prior versions that
+  add nothing" and the Documents pane work in both layouts: a document
+  left with no images is hidden with them and comes back with them.
+- Performance log: `show_pages=` on each graph event.
+- Tests: `tests/test_graph_pages.py` (3). Exclude and restore without page
+  nodes checked in headless Chrome against a stand-in graph.
+
+### Build 2026-12-08h: "Removed later" as an inner dot; stepping through them
+The halo of 2026-12-08g could not be seen once zoomed out, and the extra
+label line was not wanted.
+- **Inner dot:** a "Removed later" image is drawn as its risk-coloured
+  circle with a dark inner dot (white rim) about 40% of its width. It
+  scales with the node, so it is visible at any zoom where the node is;
+  the dark dot reads on green, orange and red. The circle keeps its border
+  meanings (cross-document red, version-reuse violet dashes, selection).
+  The halo and the "REMOVED LATER" label are gone; the tooltip still names
+  the document and versions. Drawn by a custom renderer
+  (`bullseyeRenderer`), also applied to images brought back from the
+  Excluded pane.
+- **Legend "Removed later (N)":** the first click shows them all; each
+  further click goes to the next one, zooms to it and selects it ("Removed
+  later: 2 of 5: <MD5>, in <document> (prior version 1)"); after the last,
+  all again. The legend icon is the same bullseye.
+- Checked in headless Chrome: the marker drawn on low, mid and high fills,
+  with cross-document, version-reuse and selected borders, at full and
+  zoomed-out sizes; stepping through two images; exclude and include keeps
+  the marker.
+
+### Build 2026-12-08g: restored images keep their look; "Removed later" made obvious
+- **Restoring an image** (Include all, a risk tier, cross-doc, version
+  reuse, a single image, or with its document) rebuilt the node from its
+  risk colour alone: the "Removed later" halo, the violet dashed
+  version-reuse border and the red cross-document border were lost, and
+  the layout action could not bring them back (it only moves nodes).
+  Restored images now take the look they were generated with
+  (`keepOriginalLook`); only position and tooltip are new.
+- **"Removed later"** images carry a second label line, **REMOVED LATER**
+  in bold yellow (it reads at a glance, prints, and needs no colour), and a
+  wider, opaque halo. pyvis replaces node fonts with its own; the label's
+  font is put back after the network is built.
+- **Legend:** "Removed later (N)" gives the count; clicking it selects those
+  images and zooms to them, or says they are excluded from the view.
+- **View menu:** "Restart layout" is now "Reset layout", with a tooltip: it
+  lets the nodes settle again and changes nothing shown or excluded.
+- Checked in headless Chrome against a stand-in graph: exclude and include
+  of a risk tier keeps halo, label and borders; the legend click selects
+  the image.
+
+### Build 2026-12-08f: prior versions in graphs; images removed between versions
+An image in a prior version that is not in the current version may be what
+an examiner is looking for (a replaced photo or signature), so prior
+versions are never hidden wholesale.
+- **Legend, right-click "Prior version":** "Hide prior versions that add
+  nothing" hides only versions whose every image is also in the current
+  version of the document (read from every placement in the database, not
+  only the images drawn); versions holding an image the current version
+  lacks stay in view. "Show all prior versions" brings them back. A notice
+  gives both numbers, the versions hidden appear under Excluded →
+  Documents (restorable one by one), and reports state "Prior versions: N
+  hidden (…); M kept in view because they hold images not in the current
+  version".
+- **Legend, right-click "Version reuse":** exclude or include all images
+  shared only between a document and its own prior versions (all-placements
+  and cross-page graphs; the cross-document graph already leaves them out).
+- **"Removed later"** legend item and marker: images of the graph that are
+  in a prior version but not in the current version of that document get a
+  yellow glow, and their tooltip names the document and versions.
+- **Forensic Reports → Image Analysis → "Images Removed Between
+  Versions"** (new): every image in a prior version of a document that is
+  not in its current version, one row per document and image, with a
+  thumbnail, the versions and pages it is on, how many other documents
+  contain it, the document's MD5 and path. It covers every document, not
+  only those a graph shows: an image placed once, in version 1 of one
+  document, appears in no graph scope. Compared by image data (MD5): a
+  re-saved picture counts as removed and replaced.
+- Reports gain an `image` column type (thumbnails, no filter).
+- The page data now carries `is_version_reuse` and `removed_later` per
+  image and `adds_nothing` per prior version (`graph/versions.py`).
+- Legend items that only explain (no actions) no longer raise a script
+  error on right-click.
+- Tests: `tests/test_graph_versions.py` (9). The legend actions were also
+  exercised in headless Chrome against a stand-in graph.
+
+### Build 2026-12-08e: graph page layout
+On a 24-inch screen the graph's top bar was full (eight buttons beside the
+title, badges and legend), with the filters pane still to come.
+- **Top bar:** title, scope and list badges, legend, and a **View** menu
+  holding the occasional actions: Fit to screen, Restart layout, Exclude
+  all images, Include all images (bulk actions are no longer one click
+  away). Escape or a click elsewhere closes it.
+- **Tab strip** down the right edge: Documents, Excluded and Report, each
+  with its count; the Filters tab joins it with the filters pane. One pane
+  is open at a time, its tab highlighted; Escape closes it. The graph
+  area leaves room for the strip.
+- **Report pane:** the Report tab no longer generates the report at once.
+  It lists the images added (thumbnail, MD5, placements and documents,
+  cross-document marked), in the order they will appear, each with Remove,
+  and a "Generate report (N images)" button.
+- New: `graph/layout_ui.py`. Checked in headless Chrome at 1920 and 1366
+  pixels wide.
+
+### Build 2026-12-08d: what a graph covers and leaves out
+Build 2026-12-08c graphed a list correctly (copies, a path not in the case)
+but said too little about it. Every graph now accounts for its documents:
+- **Generation Log:** each list line that did not simply give its own
+  document is shown: identical copies and lines listed again in yellow
+  ("Identical copy of B.pdf: <path>"), files not graphed in red with the
+  reason ("Not graphed (not in this case)", "Not graphed (analysis failed:
+  …)"). After each graph, one line of counts (red when something was not
+  graphed). The command line prints the same.
+- **Documents pane** in the graph (toolbar button beside Excluded), for
+  lists and whole cases, with a search by name or path; names are shown and
+  the full path appears on hover (two files of the same name are told
+  apart):
+  - *Graphed*: each document and prior version, MD5, images and pages
+    shown; click to centre and select its node.
+  - *No images*: documents in scope with no image reused under the scope's
+    rule, which have no node (they no longer disappear without a word).
+  - *Copies*: files identical to a graphed document, or listed again, and
+    the document they are counted under (the node carries the analysed
+    file's name, not the copy's).
+  - *Not graphed*: files with no document, each with its reason: not in
+    this case (lists), analysis failed, encrypted and not opened, not found
+    when its turn came (from the case's submissions, for whole cases too).
+- **Reports** made from the graph: the cover states the counts, and a
+  closing section "What this graph covers" lists every file not graphed,
+  every identical copy, every document with nothing to show, and the
+  documents graphed, with names, paths, MD5s and reasons.
+- A copy listed before the analysed file it matches is counted as a copy;
+  the analysed file itself, listed after it, adds nothing; the same path
+  twice is "listed again".
+- Performance log: `docs_graphed`, `docs_no_images`, `docs_copies`,
+  `docs_not_graphed` on each graph event (counts only).
+- New: `graph/coverage.py`, `graph/coverage_ui.py`. Tests: coverage for
+  lists and whole cases, and the pane in the generated page
+  (`tests/test_graph_list.py`, 8).
+
+### Build 2026-12-08c: status bar after a run; main screen size
+- **Status bar:** after a graph or visual-report run the status bar went on
+  counting ("Generating graphs: 3 of 3 done · 0 running · 8 min 35 s") on
+  every screen, alternating between the two runs. The live-line timer is
+  stopped from the run's thread while it ticks on the window's thread; a
+  tick in progress rescheduled itself after the cancel, and a run quicker
+  than the timer's start left it running. `LiveLines` now has a stop flag
+  checked by start, tick and schedule. The final redraw is awaited before
+  the run writes its closing status, so "Done …" is not overwritten.
+- **Main screen:** opens at 780 × 620 (was 540): with the status bar kept
+  visible (build 2026-11-24c) the lower row of buttons was cut off.
+- Tests: `tests/test_live_stop.py` (fails on the earlier timer).
+
+### Build 2026-12-08b: form fields in visual reports (pikepdf 10.18)
+pikepdf 10.18 prints a PageCopyWarning on the console ("form widget
+annotation(s) that are not reachable from /AcroForm") when the visual report
+saves its one-page copy of a page with form fields: the copy's /AcroForm
+carried the form's settings but not its fields.
+- The one-page copy lists the page's own top-level fields in /AcroForm
+  /Fields (a field with several widgets on the page once), so the copy is
+  a complete form and viewers draw its fields as in the source.
+- pikepdf's Python warnings now go where its log messages already went: the
+  library messages in the session log, never the console. A source with
+  widgets but no /AcroForm at all is copied as it is (no form is invented),
+  and the warning is logged.
+- Tests: `tests/test_page_copy_fields.py`.
+
+### Build 2026-12-08: the window with Python 3.14 (Tcl/Tk 9)
+Build 2026-11-24d on the 325-file case with Python 3.14.7 on Windows: the
+analysis screen stayed at "Starting — 0 of 325 file(s)" with nothing in the
+log until the whole run was over (187 s; the run itself was normal: checks
+before sending 4 s, no failures). Python 3.14 on Windows ships Tcl/Tk 9.0,
+which is always threaded and no longer has `tcl_platform(threaded)`. The
+application read the missing variable as "no threads" and ran each job on
+the window's own thread, so nothing could be redrawn until it finished.
+- `tkcompat.tcl_is_threaded`: Tcl 9 and later count as threaded (as in
+  CPython's own `_tkinter`); Tcl 8 is still checked through the variable.
+- The session log and the performance log record the Tcl/Tk version and
+  whether it has threads (`Window: Tcl/Tk 9.0.3 (threads)`).
+- Tests: `tests/test_tkcompat.py`.
+
+### Build 2026-11-24d: graph a list of documents
+- **Graph Analysis → Documents:** "All documents in the case" (as before)
+  or "Documents in a list", a text file of full paths in the same form as
+  "From list" on the analysis screen (quotation marks, comments,
+  tab-separated cells from the triage spreadsheet, UTF-8/UTF-16/Windows
+  encodings). Command line: `graph --pdf-list LIST`.
+- Each path is looked up in the case database, not on disk: an analysed
+  file, or an identical copy of one, gives its document, and the document's
+  prior versions come with it. Paths submitted but not analysed (failed,
+  encrypted, not found) and paths the case never saw are reported in the
+  Generation Log and listed in the session log; nothing is guessed.
+- Reuse is decided among the listed documents alone, as if they were the
+  whole case, and findings are those of the listed documents.
+- The graph says what it covers: a "List:" badge in the header and, on the
+  report cover, the list file's name and MD5, "N of the case's M
+  documents", the prior versions included, and how many listed paths were
+  not analysed or not in the case. Its file name carries the list's name.
+- Performance log: `listed_documents=` on the graph event (a count only).
 
 ## Version 1.3.0 — (2026-11-24, build 2026-11-24c)
 

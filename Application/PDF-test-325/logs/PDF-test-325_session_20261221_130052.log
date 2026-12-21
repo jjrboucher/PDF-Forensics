@@ -1,0 +1,37 @@
+2026-12-21 13:01:02 [INFO] ======================================================================
+2026-12-21 13:01:02 [INFO] PDF Forensics Suite v1.4.1
+2026-12-21 13:01:02 [INFO] Build: 2026-12-21g
+2026-12-21 13:01:02 [INFO] Disclaimer acknowledged: 2026-10-09T08:16:33-04:00 by Forensics on OIAI-ForensicPC (disclaimer version 19508962b42b; v1.0.0 build 2026-10-09)
+2026-12-21 13:01:02 [INFO] Case: PDF-test-325
+2026-12-21 13:01:02 [INFO] Agency: (not set)
+2026-12-21 13:01:02 [INFO] Unit: (not set)
+2026-12-21 13:01:02 [INFO] Investigator: (not set)
+2026-12-21 13:01:02 [INFO] Session started: 20261221_130052
+2026-12-21 13:01:02 [INFO] Host: OIAI-ForensicPC
+2026-12-21 13:01:02 [INFO] OS: Windows-11-10.0.26300-SP0
+2026-12-21 13:01:02 [INFO] Python: 3.14.7 (tags/v3.14.7:823f032, Aug  5 2026, 10:51:32) [MSC v.1944 64 bit (AMD64)]
+2026-12-21 13:01:02 [INFO] Tcl/Tk 9.0.4 (threads)
+2026-12-21 13:01:02 [INFO] PyMuPDF: ('2.2', '1.28.6', None)
+2026-12-21 13:01:02 [INFO] pikepdf: 10.18.3
+2026-12-21 13:01:02 [INFO] Pillow: 13.0.0
+2026-12-21 13:01:02 [INFO] networkx: 3.7
+2026-12-21 13:01:02 [INFO] Base directory: C:\Users\Forensics\Documents\GitHub\PDF Forensics\Application\PDF-test-325
+2026-12-21 13:01:02 [INFO] ======================================================================
+2026-12-21 13:01:02 [INFO] Performance log: performance_20261221_130052.log
+2026-12-21 13:01:02 [INFO] Output base directory: C:\Users\Forensics\Documents\GitHub\PDF Forensics\Application\PDF-test-325
+2026-12-21 13:01:15 [INFO] 
+2026-12-21 13:01:15 [INFO] ======================================================================
+2026-12-21 13:01:15 [INFO] SESSION SUMMARY
+2026-12-21 13:01:15 [INFO] ======================================================================
+2026-12-21 13:01:15 [INFO] Case:     PDF-test-325
+2026-12-21 13:01:15 [INFO] Agency:   (not set)
+2026-12-21 13:01:15 [INFO] Unit:     (not set)
+2026-12-21 13:01:15 [INFO] Investigator: (not set)
+2026-12-21 13:01:15 [INFO] Started:  2026-12-21 13:00:52
+2026-12-21 13:01:15 [INFO] Ended:    2026-12-21 13:01:15
+2026-12-21 13:01:15 [INFO] Duration: 0:00:22.741019
+2026-12-21 13:01:15 [INFO] 
+2026-12-21 13:01:15 [INFO] Outputs produced:
+2026-12-21 13:01:15 [INFO]   [log] C:\Users\Forensics\Documents\GitHub\PDF Forensics\Application\PDF-test-325\logs\PDF-test-325_session_20261221_130052.log
+2026-12-21 13:01:15 [INFO]   [log] C:\Users\Forensics\Documents\GitHub\PDF Forensics\Application\PDF-test-325\logs\performance_20261221_130052.log
+2026-12-21 13:01:15 [INFO] ======================================================================

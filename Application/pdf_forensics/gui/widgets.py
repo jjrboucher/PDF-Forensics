@@ -46,3 +46,4 @@ def open_in_file_manager(path):
             subprocess.Popen(["xdg-open", path])
     except Exception as e:
         print(f"Could not open {path}: {e}")
+

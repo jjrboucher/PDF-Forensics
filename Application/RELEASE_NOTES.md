@@ -1,5 +1,166 @@
 # PDF Forensics Suite — Release Notes
 
+## Version 1.4.1 (in development)
+
+**Build:** 2026-12-21i · **Database schema:** revision 11 (additive; older
+databases are upgraded when opened) · follows 1.4.0 · release date to be
+set at sign-off.
+
+Version 1.4.1 makes the three spreadsheets easier to work in. Each now
+explains itself and has room for the examiner's review.
+
+### What changed
+
+- **How to filter** and **Glossary** sheets in the Timeline Analysis,
+  Document Risk Overview and triage workbooks: how to filter and sort,
+  recipes for common questions (for example photos taken after the
+  document, or files edited after creation), PivotTable recipes with the
+  steps, and the meaning of every column and value.
+- **Triage views** sheet: ready-made counts (by check, category, score
+  range, producer, PDF version and so on), made when the workbook is
+  written.
+- **Excel tables** with **Review** and **Examiner notes** columns, and a
+  print layout (landscape, one page wide, headings repeated).
+- **Timeline Analysis** (workbook and HTML report): **Check** says which
+  check flagged a timestamp; **Gap (hours)** how far apart the two dates
+  are; **Time zone could explain** whether a missing timezone could
+  account for it; **Row type** separates summary rows from timestamps.
+  Flags in databases analysed before 1.4.1 show "not recorded"; analyse
+  again to fill them.
+- **Photo dates, two checks.** A photo taken after the document's last
+  modification is flagged and scored as before (check renamed **Photo
+  taken after last modification**). A photo taken after the document was
+  created but not after its last modification is flagged **for review
+  only** (**Photo taken after creation, before last modification**): it
+  does not make the timeline inconsistent or add to the risk score. Both
+  messages name the document date compared and the gap.
+- **Document Risk Overview:** **Categories with findings**, the number of
+  categories with at least one finding.
+- **Triage:** **Created (UTC)**, **Modified (UTC)** as real dates, and
+  **Date timezone**.
+- **Export a graph for sharing.** A new button on the Graph screen (and
+  the `share-graph` command) makes a copy of a graph, or of a set of group
+  graphs, to send to an investigator: it opens without an internet
+  connection, includes the full-size images for "Open image in new tab",
+  carries the saved views and reports you add, and comes with a README and
+  an MD5/SHA-256 manifest. The original graph is not changed. In the
+  graph, **Share…** in the top bar gives the steps for that graph,
+  starting with saving its view, with buttons to copy the graph's path
+  (or the path of its set of group graphs) to paste into the export
+  window.
+- **Group index in a new tab.** In a set of group graphs, "Group N of M ·
+  index" opens the index in a new tab, so the graph keeps its filters,
+  exclusions and report images.
+- **One graph, or one per group?** When the whole-case graph would be too
+  large to read and you have not chosen yourself, Generate asks whether to
+  make one graph per group of documents that share images instead, with
+  the sizes of each choice and why you would pick it. Leaving out widely
+  shared images is a separate choice in the same question, starting as set
+  on the Graph screen; the sizes follow it as you change it. The largest
+  group and the graph of documents that share nothing are sized
+  separately, and the question says which would be large.
+- **Any character in a graph's search boxes.** Underscores, plus and minus
+  signs, brackets and the like can now be typed in a graph's filter and
+  search boxes; before, the graph took them as zoom and pan keys. The
+  keyboard zooms and pans the graph after you click the graph. Graphs made
+  before build 2026-12-21e need to be generated again.
+- **No more hidden nodes in graphs.** Nodes that settled on top of each
+  other are moved apart after the layout settles: completely in graphs of
+  up to 1,000 nodes, fanned out in larger ones. Any node with others still
+  under it shows a "+N" badge, and the counter says how many piles there
+  are.
+- **Odd dates no longer stop a run.** A date in year 0, or one that its
+  time zone pushes past the first or last day of the calendar, is shown
+  as unreadable instead of stopping the triage workbook, a graph or a
+  document's timeline. Dates before 1900, which Excel cannot hold, are
+  kept as recorded with the UTC cell left blank.
+- **Screens clear of the taskbar.** The Analysis, Graph and Reports screens
+  now fit inside the desktop's work area, title bar included, so their
+  status bar is no longer hidden behind the Windows taskbar.
+- **Graphs say why a document is not drawn.** Clicking a document in the
+  Documents pane that is not in the view explains why (excluded, all its
+  images excluded, hidden by filters, or no record) and offers to bring it
+  back. Documents dropped because all their images were excluded are
+  listed in the Excluded pane and counted in reports. Copy details copies
+  counts, analysis IDs and the last actions (no file names) to help
+  diagnose a case with no record.
+
+## Version 1.4.0 (in development)
+
+**Build:** 2026-12-10f · **Database schema:** revision 10 (unchanged) ·
+release date to be set at sign-off.
+
+Version 1.4.0 makes the image graphs usable on large cases and makes every
+graph state what it covers. The Graph Report Reference (technical and
+plain-language) is rewritten for it; see also the Getting Started guide
+(new section 6) and the CHANGELOG for each build.
+
+### What changed
+
+- **Graph a list of documents.** On Graph Analysis, choose Documents in a
+  list: a text file of full paths, as for From list (for example the Path
+  column of the triage spreadsheet). Only those documents are graphed,
+  with their prior versions, and reuse is counted among them alone.
+  Identical copies (yellow) and paths not in the case or not analysed
+  (red, with reasons) are listed in the Generation Log. CLI: `--pdf-list`.
+- **Every graph states what it covers.** A Documents pane lists the
+  documents graphed, those with nothing to show in the scope, identical
+  copies and files not graphed, with reasons, searchable by name or path;
+  reports made from the graph state the same on the cover and list it at
+  the end.
+- **A new graph layout.** A View menu (Fit to screen, Reset layout,
+  Exclude/Include all images, Clear all exclusions, Save/Load view), a tab
+  strip on the right (Documents, Filters, Excluded, Report), a Report pane
+  to check the images before generating, and a node counter.
+- **Page nodes off by default.** Documents link straight to their images,
+  each link labelled with its pages. Page nodes were half to four-fifths
+  of the nodes of large graphs (325-file case: 23,432 nodes with pages,
+  7,001 without). "Show pages as separate nodes" restores the 1.3.0
+  layout.
+- **Prior versions.** "Hide prior versions that add nothing" hides only
+  versions whose every image is in the current version; version-reuse
+  images can be excluded together; "Exclude this document and all its
+  versions"; images removed between versions are marked with a bullseye
+  (legend: Removed later, click to step through). New report: Forensic
+  Reports → Image Analysis → **Images Removed Between Versions**.
+- **Filters.** Creation or modification date in UTC (each date converted
+  from its own time zone; dates with no time zone, no date, or an
+  unreadable date are never guessed at and have their own options), author,
+  producer, creator, PDF version (the version in effect: the Catalog
+  /Version where later than the header's) and documents, with counts. An amber line shows when
+  filters are on; reports state the filters in force.
+- **Saved views.** Filters, exclusions and the images added to the report
+  saved to a file and loaded into any graph, with a notice of anything that
+  did not apply; the file name includes the group in a set of group
+  graphs. Each report item records the view it was added under.
+- **Images in full.** Right-click → Open image in new tab: the image at
+  full size from the extracted-images folder, matched by MD5; formats a
+  browser cannot show are converted to PNG and labelled as such.
+- **Large cases.** Leave out images shared by more than N documents (with
+  a live count); one graph per group of documents that share images, with
+  an index page that finds any document's group; an expected-size check
+  before generating, with a warning and suggestions past about 3,000 nodes
+  or 10,000 links. CLI: `--leave-out-shared-over N`, `--groups`.
+- **Faster and steadier.** Bulk exclusions on large graphs are near
+  instant (one batch instead of one call per node), and the layout stays
+  still once settled; brought-back items are placed without moving the
+  rest.
+- **Document tooltips** show the full path, creation and modification
+  dates (UTC and as recorded, Info and XMP), the PDF version in effect with
+  each declaration (header, Catalog, XMP), and author, producer and
+  creator.
+- **Python 3.14 / Tcl/Tk 9 (Windows).** Runs no longer freeze the window
+  (Tcl 9 does not report thread support the old way); pikepdf warnings go
+  to the session log.
+
+### Upgrading
+
+No database change: databases from 1.3.0 are used as they are. Regenerate
+graphs to get the new features. Full-size images come from the
+extracted-images folder beside the database, which full parsing writes
+by default (on the command line, a folder given with `--extract-dir` is
+used with `graph --images-dir`).
+
 ## Version 1.3.0
 
 **Released:** 2026-11-24 · **Build:** 2026-11-24c · **Database schema:** revision 10 (unchanged)

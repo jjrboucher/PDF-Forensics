@@ -384,7 +384,13 @@ def init_db(db_path, session=None):
             timezone      TEXT,              -- explicit / none (assumed UTC) / unparseable
             utc           TEXT,              -- YYYY-MM-DD HH:MM:SS, UTC
             status        TEXT,              -- OK / FLAGGED / UNPARSEABLE
-            issue         TEXT
+            issue         TEXT,
+            -- rev 11 (v1.4.1): the checks that flagged it, the largest gap
+            -- between two compared dates, and whether a missing timezone
+            -- could explain every such check (1/0; NULL: not applicable)
+            check_codes   TEXT,
+            gap_hours     REAL,
+            possible_offset INTEGER
         );
         CREATE INDEX IF NOT EXISTS idx_timeline_analysis ON timeline_events(analysis_id);
 
@@ -483,6 +489,15 @@ def init_db(db_path, session=None):
     if "risk_score" not in pages_cols:
         cur.execute(
             "ALTER TABLE pages ADD COLUMN risk_score INTEGER DEFAULT 0")
+
+    # Migration: timeline check columns (rev 11, v1.4.1). Additive;
+    # timestamps analysed before it have NULLs (reports say so).
+    cur.execute("PRAGMA table_info(timeline_events)")
+    tl_cols = {row[1] for row in cur.fetchall()}
+    for col, typ in (("check_codes", "TEXT"), ("gap_hours", "REAL"),
+                     ("possible_offset", "INTEGER")):
+        if tl_cols and col not in tl_cols:
+            cur.execute(f"ALTER TABLE timeline_events ADD COLUMN {col} {typ}")
 
     # Migration: comments table (rev 5)
     cur.execute("""
@@ -678,17 +693,19 @@ def check_pdf_already_analyzed(conn, pdf_path):
 def save_timeline(conn, analysis_id, rows):
     """Store a document's timeline (see analysis/timeline.py). rows are
     (seq, revisions, category, source, field, obj_ref, raw_value,
-    timezone, utc, status, issue). Replaces any earlier rows for the
-    analysis."""
+    timezone, utc, status, issue[, check_codes, gap_hours,
+    possible_offset]). Replaces any earlier rows for the analysis."""
     if not analysis_id:
         return
     conn.execute("DELETE FROM timeline_events WHERE analysis_id = ?",
                  (analysis_id,))
     conn.executemany("""
         INSERT INTO timeline_events (analysis_id, seq, revisions, category,
-            source, field, obj_ref, raw_value, timezone, utc, status, issue)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    """, [(analysis_id,) + tuple(r) for r in rows])
+            source, field, obj_ref, raw_value, timezone, utc, status, issue,
+            check_codes, gap_hours, possible_offset)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """, [(analysis_id,) + (tuple(r) + (None, None, None))[:14]
+          for r in rows])
     conn.commit()
 
 

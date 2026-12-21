@@ -347,6 +347,13 @@ class PerfLog:
                 f"({platform.python_implementation()}, "
                 f"{'64' if sys.maxsize > 2**32 else '32'}-bit)")
         self._w(f"Libraries:      {', '.join(_lib_versions())}")
+        try:
+            from pdf_forensics.tkcompat import tk_versions_text
+            _tkv = tk_versions_text()
+            if _tkv:
+                self._w(f"Window:         {_tkv}")
+        except Exception:
+            pass
         if case_folder:
             free = _free_gb(case_folder)
             self._w(f"Case folder:    on a {_drive_type(case_folder)} drive, "

@@ -1,5 +1,6 @@
 """
-Timeline analysis (schema revision 10).
+Timeline analysis (schema revision 10; check codes, gaps and the
+time-zone doubt on each flagged timestamp from revision 11, v1.4.1).
 
 Collects every timestamp a PDF carries, in every revision (each prior
 version recovered from an incremental update, plus the current file),
@@ -52,6 +53,38 @@ CATEGORY_SIG = "signature"
 CATEGORY_EMBED = "embedded file"
 CATEGORY_EXIF = "photo EXIF"
 
+# What each check is called in reports and workbooks (v1.4.1). The code is
+# stored with each flagged timestamp (timeline_events.check_codes).
+CHECKS = {
+    "created_after_modified": "Modified before created",
+    "photo_digitised_before_taken": "Photo digitised before taken",
+    "creation_changed": "Creation date changed",
+    "modification_backwards": "Modification date went backwards",
+    "silent_metadata_edit": "Metadata changed, dates kept",
+    "history_out_of_order": "XMP history out of order",
+    "history_after_modification": "XMP history after last save",
+    "before_document_created": "Dated before document created",
+    "after_revision_saved": "Dated after its revision was saved",
+    "modified_before_signature": "Saved after signing, dated before",
+    "photo_after_document": "Photo taken after last modification",
+    "photo_after_creation": "Photo taken after creation, before last "
+                            "modification",
+    "in_future": "Date in the future",
+    "before_pdf_existed": "Date before PDF existed (1993)",
+}
+# Checks that compare two dates: their gap is recorded, and a gap of no
+# more than MAX_OFFSET where either date has no timezone may be no more
+# than an unknown local offset (UTC-12:00 to UTC+14:00 spans 26 hours, but
+# the assumed-UTC value is off by at most 14 hours).
+PAIR_CHECKS = set(CHECKS) - {"silent_metadata_edit", "in_future",
+                             "before_pdf_existed"}
+# Checks flagged for the examiner's review that do not, on their own, make
+# a timeline INCONSISTENT or add the TIMELINE_INCONSISTENT finding
+# (1.4.1, build 2026-12-18c): a photo dated between the document's creation
+# and its last recorded modification fits an image added in a later edit.
+REVIEW_CHECKS = {"photo_after_creation"}
+MAX_OFFSET = timedelta(hours=14)
+
 
 # ---------------------------------------------------------------------
 # Parsing
@@ -72,7 +105,13 @@ def _parse(raw):
     dt = parse_pdf_date(s)
     if dt is None:
         return None, False
-    return dt.astimezone(timezone.utc), _has_explicit_tz(s)
+    try:
+        return dt.astimezone(timezone.utc), _has_explicit_tz(s)
+    except (OverflowError, ValueError):
+        # a date at either end of the calendar (0001-01-01 with an
+        # offset east of UTC, 9999-12-31 west of it): unparseable, not an
+        # error (1.4.1, build 2026-12-21)
+        return None, False
 
 
 def _exif_with_offset(value, offset):
@@ -87,7 +126,11 @@ def _exif_with_offset(value, offset):
             sign = -1 if om.group(1) == "-" else 1
             delta = timedelta(hours=int(om.group(2)), minutes=int(om.group(3)))
             local = dt.replace(tzinfo=timezone(sign * delta))
-            return local.astimezone(timezone.utc), True, f"{raw} {offset}"
+            try:
+                return (local.astimezone(timezone.utc), True,
+                        f"{raw} {offset}")
+            except (OverflowError, ValueError):
+                return None, False, f"{raw} {offset}"
     return dt, False, raw
 
 
@@ -319,7 +362,8 @@ def build_timeline(pdf_path, password=None, exif=None, include_history=True,
 
       occurrences : one entry per timestamp per revision, chronological
                     (unparseable values last)
-      issues      : list of {rule, message, duplicate}, each message once
+      issues      : list of {rule, message, duplicate, review}, each
+                    message once (review: a REVIEW_CHECKS flag)
       revisions   : labels of the revisions examined, oldest first
       skipped     : notes on %%EOF markers that are not revisions, and on
                     revisions that could not be opened
@@ -379,14 +423,15 @@ def build_timeline(pdf_path, password=None, exif=None, include_history=True,
             o = {"category": cat, "source": source, "field": field,
                  "obj": obj, "raw": raw, "utc": utc, "has_tz": tz,
                  "pos": pos, "key": key, "issues": [], "introduced": intro,
-                 "since": pos if intro else prev["since"]}
+                 "since": pos if intro else prev["since"], "checks": []}
             index[(key, pos)] = o
             occs.append(o)
     for label, field, raw, utc, tz in (exif or []):
         key = (CATEGORY_EXIF, f"Photo EXIF, image {label}", field, "")
         o = {"category": CATEGORY_EXIF, "source": key[1], "field": field,
              "obj": "", "raw": raw, "utc": utc, "has_tz": tz, "pos": last,
-             "key": key, "issues": [], "introduced": True, "since": last}
+             "key": key, "issues": [], "introduced": True, "since": last,
+             "checks": []}
         index[(key, last)] = o
         occs.append(o)
 
@@ -395,11 +440,22 @@ def build_timeline(pdf_path, password=None, exif=None, include_history=True,
     def flag(rule, message, os_, duplicate=False):
         if message not in seen:
             seen[message] = {"rule": rule, "message": message,
-                             "duplicate": duplicate}
+                             "duplicate": duplicate,
+                             "review": rule in REVIEW_CHECKS}
             issues.append(seen[message])
+        # v1.4.1: for each timestamp, the check, the gap between the two
+        # dates compared and whether a missing timezone could explain it
+        dated = [o for o in os_ if o is not None and o.get("utc")]
+        gap = doubt = None
+        if rule in PAIR_CHECKS and len(dated) >= 2:
+            span = max(o["utc"] for o in dated) - min(o["utc"] for o in dated)
+            gap = span.total_seconds() / 3600
+            doubt = (any(not o["has_tz"] for o in dated)
+                     and span <= MAX_OFFSET)
         for o in os_:
             if o is not None and message not in o["issues"]:
                 o["issues"].append(message)
+                o.setdefault("checks", []).append((rule, gap, doubt))
 
     def val(pos, key):
         o = index.get((key, pos))
@@ -541,22 +597,68 @@ def build_timeline(pdf_path, password=None, exif=None, include_history=True,
                                  f"modification before the signing time: "
                                  f"{fmt(lm)} precedes {fmt(o)}.", [o, lm])
 
-    # Rule 8: photos (current file).
+    # Rule 8: photos (current file). Each EXIF capture date is compared
+    # with the document's last recorded modification (the latest of Info
+    # ModDate, XMP ModifyDate and XMP MetadataDate in the current revision;
+    # the creation date when none is recorded) and with its creation (the
+    # earliest Info CreationDate or XMP CreateDate of any revision).
+    # After the last modification: flagged (photo_after_document). After
+    # the creation but not after the last modification: flagged for review
+    # only (photo_after_creation, 1.4.1 build 2026-12-18c).
     final_mod = latest_mod(last)
     photo = [o for o in occs if o["category"] == CATEGORY_EXIF and o["utc"]]
+
+    def span(a, b):
+        h = (a["utc"] - b["utc"]).total_seconds() / 3600
+        return f"{h:.1f} hours" + (f" ({h / 24:.1f} days)" if h >= 48 else "")
+
+    def later(a, b):
+        return span(a, b) + " later"
+
+    def doc_date(o):
+        if o is created:
+            what = "creation date"
+        else:
+            what = "last recorded modification"
+        return (f"the document's {what}, {o['source']} {o['field']} "
+                f"({labels[o['pos']]}) = {o['raw']} "
+                f"({o['utc']:%Y-%m-%d %H:%M:%S} UTC"
+                f"{'' if o['has_tz'] else ', no timezone: assumed UTC'})")
+
+    def photo_date(o):
+        return (f"{o['source']} {o['field']} = {o['raw']} "
+                f"({o['utc']:%Y-%m-%d %H:%M:%S} UTC"
+                f"{'' if o['has_tz'] else ', no timezone: assumed UTC'})")
+
+    last_known = final_mod or created
     for o in photo:
-        if final_mod and o["utc"] > final_mod["utc"] + TOLERANCE:
+        if last_known and o["utc"] > last_known["utc"] + TOLERANCE:
+            also = ""
+            if final_mod and created and last_known is not created:
+                also = (f" It is also {later(o, created)} than "
+                        f"{doc_date(created)}.")
+            elif not final_mod:
+                also = " No modification date is recorded."
             flag("photo_after_document",
-                 f"A photograph in the document was taken after the "
-                 f"document's last recorded modification: {fmt(o, False)} is "
-                 f"later than {fmt(final_mod, False)}.", [o, final_mod])
+                 f"Photo taken after the document's last recorded "
+                 f"modification: {photo_date(o)} is {later(o, last_known)} "
+                 f"than {doc_date(last_known)}.{also}", [o, last_known])
+        elif final_mod and created and \
+                o["utc"] > created["utc"] + TOLERANCE:
+            flag("photo_after_creation",
+                 f"Photo taken after the document was created, but not after "
+                 f"its last recorded modification: {photo_date(o)} is "
+                 f"{later(o, created)} than {doc_date(created)}, and "
+                 f"{span(final_mod, o)} earlier than {doc_date(final_mod)}. "
+                 f"Flagged for review; on its own it does not make the timeline "
+                 f"inconsistent or add to the risk score.", [o, created])
     by_img = {}
     for o in photo:
         by_img.setdefault(o["source"], {})[o["field"]] = o
     for src, f in by_img.items():
         a, d = f.get("DateTimeOriginal"), f.get("DateTimeDigitized")
         if a and d and d["utc"] < a["utc"]:
-            flag("created_after_modified",
+            flag("photo_digitised_before_taken",
                  f"{src}: digitised before it was taken. {fmt(d, False)} "
                  f"precedes {fmt(a, False)}.", [a, d])
 
@@ -593,12 +695,18 @@ def timeline_findings(tl):
     is listed in the report but does not produce this finding."""
     if not tl or not tl["issues"]:
         return []
-    if not [i for i in tl["issues"] if not i["duplicate"]]:
+    if not [i for i in tl["issues"]
+            if not i["duplicate"] and not i.get("review")]:
         return []
-    lines = [f"    - {i['message']}" for i in tl["issues"][:15]]
-    if len(tl["issues"]) > 15:
-        lines.append(f"    - ... and {len(tl['issues']) - 15} more (see the "
+    scored = [i for i in tl["issues"] if not i.get("review")]
+    review = len(tl["issues"]) - len(scored)
+    lines = [f"    - {i['message']}" for i in scored[:15]]
+    if len(scored) > 15:
+        lines.append(f"    - ... and {len(scored) - 15} more (see the "
                      f"Timeline Analysis report)")
+    if review:
+        lines.append(f"    ({review} further flag(s) for review only, not "
+                     f"counted here: see the Timeline Analysis report.)")
     note = ""
     if tl["assumed_utc"]:
         note = ("\n    Some timestamps carry no timezone and were assumed to "
@@ -609,7 +717,7 @@ def timeline_findings(tl):
         "image": None,
         "type": "TIMELINE_INCONSISTENT",
         "detail": (
-            f"Document-level finding: {len(tl['issues'])} chronological "
+            f"Document-level finding: {len(scored)} chronological "
             f"inconsistency(ies) across {len(tl['revisions'])} revision(s) "
             f"({', '.join(tl['revisions'])}). All timestamps were "
             f"normalised to UTC for comparison.\n" + "\n".join(lines) + note +
@@ -619,13 +727,36 @@ def timeline_findings(tl):
     }]
 
 
+def check_columns(o):
+    """(check_codes, gap_hours, possible_offset) of a timestamp (v1.4.1):
+    the codes of the checks that flagged it, '; '-separated; the largest
+    gap, in hours, between the two dates a check compared; and 1 when
+    every check on it that compared two dates could be explained by a
+    missing timezone (one of the dates has none and they are no more than
+    14 hours apart), 0 when one could not, None when no check compared
+    two dates."""
+    checks = o.get("checks") or []
+    if not checks:
+        return None, None, None
+    codes = []
+    for rule, _g, _d in checks:
+        if rule not in codes:
+            codes.append(rule)
+    gaps = [g for _r, g, _d in checks if g is not None]
+    doubts = [d for _r, g, d in checks if g is not None]
+    return ("; ".join(codes), round(max(gaps), 2) if gaps else None,
+            (1 if all(doubts) else 0) if doubts else None)
+
+
 def timeline_rows(tl):
     """Rows for the timeline_events table: a coverage row (status META,
     seq 0) recording the revisions examined and the %%EOF markers that are
-    not revisions, then one row per timestamp per revision."""
+    not revisions, then one row per timestamp per revision. Since v1.4.1
+    each row ends with check_codes, gap_hours and possible_offset
+    (check_columns)."""
     rows = [(0, ", ".join(tl.get("revisions", [])), "coverage", "coverage",
              "revisions examined", "", None, "", None, "META",
-             "\n".join(tl.get("skipped", [])) or None)]
+             "\n".join(tl.get("skipped", [])) or None, None, None, None)]
     for seq, o in enumerate(tl.get("occurrences", []), 1):
         if o["utc"] is None:
             tzs, utc, status = "unparseable", None, "UNPARSEABLE"
@@ -635,5 +766,5 @@ def timeline_rows(tl):
             status = "FLAGGED" if o["issues"] else "OK"
         rows.append((seq, o["revision"], o["category"], o["source"],
                      o["field"], o["obj"], o["raw"], tzs, utc, status,
-                     "\n".join(o["issues"]) or None))
+                     "\n".join(o["issues"]) or None) + check_columns(o))
     return rows

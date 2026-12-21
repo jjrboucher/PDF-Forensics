@@ -176,6 +176,13 @@ class Session:
         self.logger.info(f"Host: {platform.node()}")
         self.logger.info(f"OS: {platform.platform()}")
         self.logger.info(f"Python: {sys.version}")
+        try:
+            from pdf_forensics.tkcompat import tk_versions_text
+            _tkv = tk_versions_text()
+            if _tkv:
+                self.logger.info(_tkv)
+        except Exception:
+            pass
 
         try:
             import pymupdf

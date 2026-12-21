@@ -32,7 +32,38 @@ def _install_pikepdf_handler():
     lg = logging.getLogger("pikepdf")
     lg.addHandler(_Collect(level=logging.WARNING))
     lg.propagate = False
+    _route_pikepdf_warnings()
     _pk_installed = True
+
+
+def _route_pikepdf_warnings():
+    """pikepdf also reports through Python's warnings (PageCopyWarning in
+    pikepdf 10.18, 1.4.0 build 2026-12-08b), which print to the console.
+    Those go to the same buffer as its log messages, and from there to the
+    session log; every other warning is shown as before."""
+    import warnings
+    try:
+        import pikepdf
+        base = getattr(pikepdf, "PikepdfWarning", None)
+    except Exception:
+        base = None
+    previous = warnings.showwarning
+
+    def _show(message, category, filename, lineno, file=None, line=None):
+        from_pikepdf = ((base is not None and isinstance(category, type)
+                         and issubclass(category, base))
+                        or getattr(category, "__module__", "")
+                        .startswith("pikepdf"))
+        if from_pikepdf:
+            if len(_PK_BUF) < _PK_MAX:
+                try:
+                    _PK_BUF.append(f"{category.__name__}: {message}")
+                except Exception:
+                    pass
+            return
+        previous(message, category, filename, lineno, file, line)
+
+    warnings.showwarning = _show
 
 
 class _MessageSink:
