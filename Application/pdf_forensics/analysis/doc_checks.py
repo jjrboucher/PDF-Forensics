@@ -1485,3 +1485,85 @@ def check_byte_structure(pdf_path):
                 f"a recovery tool filling missing data with zeros); the "
                 f"objects it replaced are lost.")})
     return out
+
+
+# ---------------------------------------------------------------------
+# Non-standard entries (1.4.2). Keys that ISO 32000-2 does not define in
+# the Catalog, the trailer or a page object can carry data no viewer
+# shows: one added with a three-line script left no trace the
+# application reported. A review flag, not scored (see risk.py): some
+# software writes keys of its own (pdfTeX's PTEX.Fullbanner in the
+# trailer, for example).
+# ---------------------------------------------------------------------
+def check_nonstandard_entries(doc_pk, pdf_path=None, password=None):
+    """NONSTANDARD_ENTRY: one finding listing every non-standard key, its
+    value and what it is (undefined, developer extension or private
+    data); for a file with incremental updates, the revision that first
+    holds each key."""
+    from pdf_forensics.analysis.metadata import (
+        nonstandard_entries, entry_text)
+    try:
+        entries = nonstandard_entries(doc_pk)
+    except Exception:
+        return []
+    if not entries:
+        return []
+
+    # Which revision first holds each key (only when there are revisions).
+    first_in = {}
+    if pdf_path:
+        try:
+            import io
+            import pikepdf
+            from pdf_forensics.analysis.metadata import classify_prior_versions
+            with open(pdf_path, "rb") as fh:
+                data = fh.read()
+            revs = [(c["version_number"], c["end"])
+                    for c in classify_prior_versions(data, password=password)
+                    if c.get("status") in ("valid", "encrypted")]
+            wanted = {(e["where"], e["key"]) for e in entries}
+            for num, end in revs:
+                kw = {"password": password} if password else {}
+                try:
+                    with pikepdf.open(io.BytesIO(data[:end]), **kw) as old:
+                        have = {(e["where"], e["key"])
+                                for e in nonstandard_entries(old)}
+                except Exception:
+                    continue
+                for k in wanted & have:
+                    first_in.setdefault(k, (num, end))
+            if revs:
+                for k in wanted - set(first_in):
+                    first_in[k] = None   # added by the last update
+        except Exception:
+            first_in = {}
+
+    lines = []
+    for e in entries:
+        line = entry_text(e, with_where=True)
+        k = (e["where"], e["key"])
+        if k in first_in:
+            line += (f" (already in revision {first_in[k][0]}, the file up "
+                     f"to byte {first_in[k][1]:,})" if first_in[k]
+                     else " (ADDED BY THE LAST INCREMENTAL UPDATE: absent "
+                          "from every earlier revision)")
+        lines.append(line)
+    undefined = sum(1 for e in entries if e["cls"] == "undefined")
+    detail = (
+        "Document-level finding: the file has "
+        f"{len(entries)} entr{'y' if len(entries) == 1 else 'ies'} that "
+        "ISO 32000-2 does not define in the Catalog, the trailer or a page "
+        "object"
+        + (f" ({undefined} not marked as an extension)" if undefined else "")
+        + ". Viewers ignore such entries, so they can carry data that no "
+        "one sees when the document is opened.\n    - "
+        + "\n    - ".join(lines)
+        + "\n    Some software writes entries of its own (pdfTeX's "
+        "PTEX.Fullbanner in the trailer, for example); a developer prefix "
+        "(ISO 32000-2 Annex E) marks such an extension, and an XX prefix "
+        "marks private data. An entry with neither, or one added by a later "
+        "update, deserves a closer look: check it with qpdf "
+        "(qpdf --show-object=trailer, or --json) or the PDF Structure "
+        "Explorer, and compare with other documents from the same "
+        "producer. Review flag: not counted in the risk score.")
+    return [{"image": None, "type": "NONSTANDARD_ENTRY", "detail": detail}]

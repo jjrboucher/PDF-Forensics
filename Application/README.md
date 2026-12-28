@@ -1,7 +1,7 @@
 # PDF Forensics Suite
 
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
-![Version](https://img.shields.io/badge/version-1.4.1-informational)
+![Version](https://img.shields.io/badge/version-1.4.2-informational)
 ![Python](https://img.shields.io/badge/python-3.9%2B-blue)
 
 A forensic analysis toolkit for PDF documents. The PDF Forensics Suite examines
@@ -59,6 +59,10 @@ the command line for scripted and batch work.
   modification date changed), Info vs XMP disagreements, and attribution of
   an update to ExifTool when its own update marker matches the file's
   structure (corroborative, not proof: the marker is plain text).
+- Non-standard entries: keys that ISO 32000-2 does not define in the
+  Catalog, the trailer or a page, which viewers ignore and which can hide
+  data, listed with their values and the revision that added them (a
+  review flag, not scored).
 - Font consistency analysis, unapplied redactions, and PDF version checks:
   versions that do not exist, version declarations that disagree or were
   changed by a later update, and features newer than the version a file
@@ -463,10 +467,11 @@ automated tests (`python -m unittest discover -s tests -t .`).
 
 ## Versioning
 
-This is **version 1.4.1** (build 2026-12-21i, released 2026-12-21), a
-feature release after version 1.3.0; version 1.4.0 was not released
-separately, and its changes are part of 1.4.1. Version 1.0.0 was the first
-frozen release. Changes after 1.0 are released
+This is **version 1.4.2** (build 2026-12-27), a fix release after 1.4.1
+(released 2026-12-21): it reports entries that the PDF standard does not
+define in the Catalog, trailer or pages. Version 1.4.1 was the feature
+release after 1.3.0; version 1.4.0 was not released separately, and its
+changes are part of 1.4.1. Version 1.0.0 was the first frozen release. Changes after 1.0 are released
 as incremental updates (1.0.1, 1.0.2, …) and new features raise the minor
 version (1.1.0); each release has its own build marker.
 `python pdf_forensics.py --version` prints the version and build you are

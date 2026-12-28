@@ -293,6 +293,11 @@ def _glossary(wb):
          "signature (signed, then modified)."),
         ("Structural", "document-risk", "qpdf reported structural "
          "warnings."),
+        ("Non-standard Entries", "document-risk", "Keys that ISO 32000-2 "
+         "does not define in the Catalog, trailer or pages, which viewers "
+         "ignore and can carry hidden data (1.4.2). A review flag: adds "
+         "nothing to the score. The PDF Metadata report and Manipulation "
+         "Detail give the keys and values."),
         ("Mixed Camera", "document-risk", "Images from two or more capture "
          "devices."),
         ("Redaction", "document-risk", "Content marked for redaction that is "

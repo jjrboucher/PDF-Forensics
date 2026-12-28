@@ -1,6 +1,49 @@
 # PDF Forensics Suite — Changelog
 
-**Current: version 1.4.1 — released 2026-12-21 (build 2026-12-21i), the release after 1.3.0 (2026-11-24, build 2026-11-24c); version 1.4.0 (last build 2026-12-10f) was not released separately and is part of 1.4.1** · schema revision 11. Version 1.0.0 (build 2026-10-20) is frozen. Later changes are released as incremental updates (1.0.1, 1.0.2, …); for each, update `__version__` and `BUILD_DATE` in `pdf_forensics/__init__.py` and add a dated entry below. Dated entries record when each change was made and are kept as historical record.
+**Current: version 1.4.2 (build 2026-12-27), a fix release after 1.4.1 (2026-12-21, build 2026-12-21i). Version 1.4.1 was the release after 1.3.0 (2026-11-24, build 2026-11-24c); version 1.4.0 (last build 2026-12-10f) was not released separately and is part of 1.4.1** · schema revision 11. Version 1.0.0 (build 2026-10-20) is frozen. Later changes are released as incremental updates (1.0.1, 1.0.2, …); for each, update `__version__` and `BUILD_DATE` in `pdf_forensics/__init__.py` and add a dated entry below. Dated entries record when each change was made and are kept as historical record.
+
+## Version 1.4.2 — 2026-12-27 (build 2026-12-27)
+
+Non-standard entries reported. Schema revision 11 (unchanged; the new
+finding type is added to existing databases when they are opened).
+
+### Build 2026-12-27: entries the PDF standard does not define
+User question: would the application detect a key added to the Catalog
+with PyMuPDF (`doc.xref_set_key(doc.pdf_catalog(), "Secretive",
+pymupdf.get_pdf_str("CYBER SECURITY"))`, then `doc.save(...)`)? It would
+not: from the Catalog only PageMode, PageLayout, Lang, Version,
+ViewerPreferences and PageLabels were read, and a full save leaves no
+incremental update. Checked with a synthetic file: an Info-dictionary key
+was recorded, the Catalog key was not.
+- **Recorded:** every key of the Catalog (ISO 32000-2 Table 29), the
+  trailer (Tables 15, 17, 19 and the stream keys) and each page object
+  (Table 31) that the standard does not define, with a short description
+  of its value (strings up to 200 characters; dictionaries, arrays and
+  streams described), the pages for a page key (up to 50 distinct page
+  keys), and its class under Annex E: a developer extension (four-character
+  prefix and `_` or `:`), private data (`XX` prefix) or neither.
+  `analysis/metadata.py`: `STANDARD_KEYS`, `nonstandard_entries`,
+  `nonstandard_by_place`; stored as pdf_metadata source `nonstandard`, key
+  `Catalog`, `Trailer` or `Pages`.
+- **Reported:** a new document finding, `NONSTANDARD_ENTRY` (INFO), listing
+  each entry; for a submitted file with incremental updates it names the
+  revision that first holds each key, and calls out a key added by the
+  last update. A review flag: no risk weight (`risk.py`), so no score
+  changes. `analysis/doc_checks.py`: `check_nonstandard_entries`.
+- **Shown in:** the PDF Metadata report (columns `nonstandard: Catalog`,
+  `Trailer`, `Pages`), Manipulation Detail (the finding), the Document
+  Risk Dossier and the Document Risk Overview (column Non-standard
+  Entries, which counts toward Categories with findings), and the triage
+  workbook (column Non-standard entries on pdf-triage; values on
+  pdf-metadata as `nonstandard:...`; glossary entry and a "Hidden
+  entries" recipe).
+- **Not changed:** the Info dictionary and XMP were already recorded in
+  full; the risk score of every document stays as it was.
+- Guides: Risk Scoring (technical and plain language), HTML Reports
+  (technical and plain language: PDF Metadata, Document Risk Dossier) and
+  the Technical Reference Guide (with how to verify an entry with qpdf).
+- Tests: `tests/test_nonstandard_entries.py` (including a key added by a
+  hand-built incremental update, as `saveIncr()` would write).
 
 ## Version 1.4.1 — 2026-12-21 (build 2026-12-21i)
 

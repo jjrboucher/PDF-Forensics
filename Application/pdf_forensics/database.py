@@ -71,6 +71,9 @@ FINDING_TYPE_DEFS = {
     "TIMELINE_INCONSISTENT": ("Timestamps out of chronological order",   "HIGH"),
     "METADATA_REVISED":     ("Metadata changed by a later revision",     "MEDIUM"),
     "EXIFTOOL_EDIT":        ("Edited with ExifTool (update marker)",     "MEDIUM"),
+    # 1.4.2: keys ISO 32000-2 does not define in the Catalog, trailer or
+    # pages (a review flag: no risk weight).
+    "NONSTANDARD_ENTRY":    ("Non-standard entries (Catalog, trailer, pages)", "INFO"),
 }
 
 

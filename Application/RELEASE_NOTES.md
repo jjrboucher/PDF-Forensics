@@ -1,5 +1,32 @@
 # PDF Forensics Suite — Release Notes
 
+## Version 1.4.2
+
+**Build:** 2026-12-27 · **Database schema:** revision 11 (unchanged) ·
+follows 1.4.1.
+
+A fix release: data hidden in entries that the PDF standard does not
+define is now reported.
+
+### What changed
+
+- **Entries the PDF standard does not define.** A PDF's Catalog, trailer
+  and pages can hold keys that ISO 32000-2 does not define. Viewers ignore
+  them, so they can carry data no one sees; a short script can add one
+  without leaving an incremental update. Such keys were not recorded
+  before. The application now lists every one, with its value, whether it
+  is marked as a developer extension or private data, and for a file with
+  incremental updates which revision added it.
+- **Where to see them:** the PDF Metadata report (nonstandard: columns),
+  Manipulation Detail (finding NONSTANDARD_ENTRY), a Non-standard Entries
+  column in the Document Risk Dossier and the Document Risk Overview, and a
+  Non-standard entries column in the triage workbook.
+- **Review flag, not scored.** Some software writes keys of its own, so the
+  finding adds nothing to the risk score; scores are unchanged.
+
+**Upgrading from 1.4.1:** databases are used as they are. Analyse files
+again (or run triage again) to record their non-standard entries.
+
 ## Version 1.4.1
 
 **Released:** 2026-12-21 · **Build:** 2026-12-21i · **Database schema:**

@@ -60,6 +60,8 @@ DOC_RISK_WEIGHTS = {
     "EXIFTOOL_EDIT":         15,  # ExifTool's %EndExifToolUpdate marker
     "XMP_ID_ANOMALY":         5,  # DocumentID == InstanceID
     "STRUCTURAL_WARNING":     5,  # qpdf structural warnings present
+    # NONSTANDARD_ENTRY (1.4.2) is deliberately absent: a review flag,
+    # weight 0, until its false-positive rate on real cases is known.
 }
 
 # The presence of any reviewer comments / markup annotations adds a small

@@ -111,6 +111,7 @@ def triage_pdf_bytes(data, filename, path, source="Current",
         "enc_password": "",
         "enc_opened": True,
         "version_check": "",
+        "nonstandard": "",   # 1.4.2: non-standard Catalog/trailer/page keys
         "md5": "",
         "metadata": {},
     }
@@ -264,6 +265,21 @@ def triage_pdf_bytes(data, filename, path, source="Current",
                 for k, v in doc_pk.docinfo.items():
                     key = _safe_str(k).lstrip("/")
                     result["metadata"][f"info:{key}"] = _safe_str(v)
+            # 1.4.2: keys ISO 32000-2 does not define in the Catalog,
+            # trailer or pages (summary column; values on pdf-metadata)
+            try:
+                from pdf_forensics.analysis.metadata import (
+                    nonstandard_entries, nonstandard_by_place)
+                _ns = nonstandard_entries(doc_pk)
+                if _ns:
+                    result["nonstandard"] = _safe_str(
+                        f"{len(_ns)}: " + "; ".join(
+                            f"{e['where']} /{e['key']}" for e in _ns))
+                    for place, text in nonstandard_by_place(_ns).items():
+                        result["metadata"][f"nonstandard:{place}"] = \
+                            _safe_str(text)
+            except Exception:
+                pass
             try:
                 from pdf_forensics.analysis.metadata import read_xmp
                 items, problem, _raw = read_xmp(doc_pk)
@@ -706,7 +722,7 @@ def run_triage(pdf_paths, output_path, session=None,
         "Date timezone", "Author", "Creator",
         "Producer", "Title", "PDF Version",
         "Encrypted", "Encryption Status", "Password", "Prior-Version Check",
-        "MD5",
+        "Non-standard entries", "MD5",
     ]
 
     for col, hdr in enumerate(triage_headers, 1):
@@ -735,6 +751,7 @@ def run_triage(pdf_paths, output_path, session=None,
             _safe_str(r.get("enc_status", "")),
             _safe_str(r.get("enc_password", "")),
             _safe_str(r.get("version_check", "")),
+            _safe_str(r.get("nonstandard", "")),
             r["md5"],
         ]
         for col, val in enumerate(values, 1):
@@ -1082,6 +1099,10 @@ def _triage_how_to(wb, with_comments):
              "PDF Version: look for values that do not fit the producer or "
              "the date (the Version Anachronism report checks this after "
              "analysis)."),
+            ("Hidden entries",
+             "Non-standard entries: filter out (Blanks). These files carry "
+             "keys that ISO 32000-2 does not define, which viewers ignore; "
+             "the values are on pdf-metadata (nonstandard:...)."),
             ("Encrypted files",
              "Encrypted = Yes; Encryption Status says whether they were "
              "opened and how."),
@@ -1128,7 +1149,8 @@ def _triage_glossary(wb, with_comments):
         ("pdf-triage", "Sheet", "One row per file (and per prior version, "
          "if checked): a quick scan before analysis."),
         ("pdf-metadata", "Sheet", "Every metadata field of every file as a "
-         "column (Info dictionary as info:..., XMP as xmp:...)."),
+         "column (Info dictionary as info:..., XMP as xmp:..., non-standard "
+         "Catalog, trailer and page entries as nonstandard:...)."),
         ("Triage views", "Sheet", "Counts made when the workbook was "
          "written; they do not follow your filters."),
         ("Filename / Path", "pdf-triage", "The file's name and full path."),
@@ -1159,6 +1181,12 @@ def _triage_glossary(wb, with_comments):
          "supplied password opened it."),
         ("Prior-Version Check", "pdf-triage", "The outcome of looking for "
          "prior versions in the file."),
+        ("Non-standard entries", "pdf-triage", "How many keys the file "
+         "has in its Catalog, trailer or pages that ISO 32000-2 does not "
+         "define, and which (1.4.2). Viewers ignore them, so they can carry "
+         "data no one sees. A developer prefix (such as ADBE_) or an XX "
+         "prefix marks an extension; one with neither is the stronger lead. "
+         "Values: pdf-metadata, nonstandard:Catalog / Trailer / Pages."),
         ("MD5", "pdf-triage", "MD5 of the file: identifies it exactly, "
          "whatever its name."),
         ("Review / Examiner notes", "pdf-triage", "Yours to fill in: Not "

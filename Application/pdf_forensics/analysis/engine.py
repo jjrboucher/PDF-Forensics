@@ -42,6 +42,7 @@ from pdf_forensics.analysis.doc_checks import (
     check_structural_integrity, check_mixed_cameras,
     check_unapplied_redactions, extract_camera_info,
     check_version_anachronism, check_metadata_history,
+    check_nonstandard_entries,
     missing_resource_refs, missing_refs_finding, check_byte_structure,
 )
 from pdf_forensics.analysis.timeline import (
@@ -852,6 +853,10 @@ def analyze_pdf(pdf_path, db_path, extract_dir=None,
         doc_findings.extend(check_metadata_history(pdf_path,
                                                    password=password))
     lap("metadata_history")
+    # Non-standard entries (1.4.2); which revision added each key is
+    # traced for submitted files only, like the metadata history.
+    doc_findings.extend(check_nonstandard_entries(
+        doc_pk, pdf_path if version_number is None else None, password))
     doc_findings.extend(check_structural_integrity(doc_pk))
     if version_number is None:
         doc_findings.extend(check_byte_structure(pdf_path))

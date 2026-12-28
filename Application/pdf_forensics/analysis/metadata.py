@@ -112,6 +112,172 @@ def open_image_info(image_bytes):
     finally:
         Image.MAX_IMAGE_PIXELS = saved
 
+# ---------------------------------------------------------------------
+# Non-standard entries (1.4.2): keys that ISO 32000-2 does not define in
+# the Catalog, the trailer or a page object. A key such as
+# /Secretive (CYBER SECURITY) added to the Catalog (a script can do it in
+# three lines) was recorded nowhere: only six Catalog keys were read.
+# Keys from ISO 32000-2:2020 Table 29 (Catalog), Table 31 (page object),
+# Table 15 (trailer), Tables 17 and 19 (cross-reference stream and
+# hybrid-file entries, which a reader may present as part of the trailer)
+# and the stream keys of Table 5. Annex E: a name with a four-character
+# developer prefix followed by "_" or ":" is a registered extension
+# (second-class name); one starting with "XX" is private data (third
+# class). Neither is defined by the standard, but both are marked as
+# extensions; a key that is neither is the stronger lead.
+# ---------------------------------------------------------------------
+STANDARD_KEYS = {
+    "Catalog": frozenset((
+        "Type", "Version", "Extensions", "Pages", "PageLabels", "Names",
+        "Dests", "ViewerPreferences", "PageLayout", "PageMode", "Outlines",
+        "Threads", "OpenAction", "AA", "URI", "AcroForm", "Metadata",
+        "StructTreeRoot", "MarkInfo", "Lang", "SpiderInfo", "OutputIntents",
+        "PieceInfo", "OCProperties", "Perms", "Legal", "Requirements",
+        "Collection", "NeedsRendering", "DSS", "AF", "DPartRoot")),
+    "Page": frozenset((
+        "Type", "Parent", "LastModified", "Resources", "MediaBox",
+        "CropBox", "BleedBox", "TrimBox", "ArtBox", "BoxColorInfo",
+        "Contents", "Rotate", "Group", "Thumb", "B", "Dur", "Trans",
+        "Annots", "AA", "Metadata", "PieceInfo", "StructParents", "ID",
+        "PZ", "SeparationInfo", "Tabs", "TemplateInstantiated",
+        "PresSteps", "UserUnit", "VP", "AF", "OutputIntents", "DPart")),
+    "Trailer": frozenset((
+        "Size", "Prev", "Root", "Encrypt", "Info", "ID", "XRefStm",
+        "Type", "Index", "W", "Length", "Filter", "DecodeParms", "F",
+        "FFilter", "FDecodeParms", "DL")),
+}
+_NS_LIMIT = 200          # characters of a value shown
+_NS_PAGE_ENTRIES = 50    # distinct page keys reported at most
+
+
+def _name_class(key):
+    """'developer' (Annex E second-class name), 'private' (XX prefix) or
+    'undefined'."""
+    if key.startswith("XX"):
+        return "private"
+    if len(key) > 5 and key[4] in "_:" and key[:4].isalnum():
+        return "developer"
+    return "undefined"
+
+
+CLASS_TEXT = {
+    "undefined": "not defined in ISO 32000-2 and not marked as an extension",
+    "developer": "a developer extension (prefix registered per ISO 32000-2 "
+                 "Annex E)",
+    "private": "private data (XX prefix, ISO 32000-2 Annex E)",
+}
+
+
+def describe_value(obj, limit=_NS_LIMIT):
+    """A short, safe description of a PDF object's value."""
+    try:
+        import pikepdf
+        if isinstance(obj, pikepdf.Stream):
+            try:
+                n = len(obj.read_raw_bytes())
+            except Exception:
+                n = None
+            return ("stream" + (f" of {n:,} bytes" if n is not None else ""))
+        if isinstance(obj, pikepdf.Dictionary):
+            ks = sorted(str(k) for k in obj.keys())[:8]
+            more = len(obj.keys()) - len(ks)
+            return ("dictionary (" + ", ".join(ks)
+                    + (f", +{more} more" if more > 0 else "") + ")")
+        if isinstance(obj, pikepdf.Array):
+            return f"array of {len(obj)} item(s)"
+        if isinstance(obj, pikepdf.String):
+            text = str(obj)
+            text = text if text.isprintable() else repr(text)
+            return "(" + (text[:limit] + "\u2026" if len(text) > limit
+                          else text) + ")"
+        text = str(obj)
+    except Exception as e:
+        text = f"<unreadable: {e}>"
+    return text[:limit] + ("\u2026" if len(text) > limit else "")
+
+
+def nonstandard_entries(doc_pk):
+    """Keys of the Catalog, the trailer and every page object that ISO
+    32000-2 does not define. Returns a list of dicts: where ('Catalog',
+    'Trailer', 'Page'), key (without the slash), cls (see _name_class),
+    value (a short description) and pages (1-based, for page keys)."""
+    out = []
+
+    def scan(where, d):
+        for k in d.keys():
+            key = str(k).lstrip("/")
+            if key not in STANDARD_KEYS[where]:
+                yield key, d.get(k)
+
+    try:
+        for key, v in scan("Catalog", doc_pk.Root):
+            out.append({"where": "Catalog", "key": key,
+                        "cls": _name_class(key), "value": describe_value(v),
+                        "pages": []})
+    except Exception:
+        pass
+    try:
+        for key, v in scan("Trailer", doc_pk.trailer):
+            out.append({"where": "Trailer", "key": key,
+                        "cls": _name_class(key), "value": describe_value(v),
+                        "pages": []})
+    except Exception:
+        pass
+    pages = {}
+    try:
+        for n, page in enumerate(doc_pk.pages, 1):
+            for key, v in scan("Page", page.obj):
+                e = pages.get(key)
+                if e is None:
+                    if len(pages) >= _NS_PAGE_ENTRIES:
+                        continue
+                    e = pages[key] = {"where": "Page", "key": key,
+                                      "cls": _name_class(key),
+                                      "value": describe_value(v),
+                                      "pages": []}
+                e["pages"].append(n)
+    except Exception:
+        pass
+    out.extend(pages.values())
+    return out
+
+
+def page_ranges(nums):
+    """[1, 2, 3, 5] -> '1-3, 5'."""
+    runs, start, prev = [], None, None
+    for n in sorted(set(nums)):
+        if start is None:
+            start = prev = n
+        elif n == prev + 1:
+            prev = n
+        else:
+            runs.append((start, prev))
+            start = prev = n
+    if start is not None:
+        runs.append((start, prev))
+    return ", ".join(f"{a}" if a == b else f"{a}\u2013{b}" for a, b in runs)
+
+
+def entry_text(e, with_where=False):
+    """'/Secretive = (CYBER SECURITY) [not defined …]'."""
+    where = ""
+    if with_where:
+        where = e["where"] + " "
+    pages = (f" on page(s) {page_ranges(e['pages'])}" if e["pages"] else "")
+    return (f"{where}/{e['key']}{pages} = {e['value']} "
+            f"[{CLASS_TEXT[e['cls']]}]")
+
+
+def nonstandard_by_place(entries):
+    """{'Catalog': 'entry; entry', 'Trailer': …, 'Pages': …} for the
+    metadata tables (one column per place)."""
+    out = {}
+    for e in entries:
+        place = "Pages" if e["where"] == "Page" else e["where"]
+        out.setdefault(place, []).append(entry_text(e))
+    return {k: "; ".join(v) for k, v in out.items()}
+
+
 def extract_pdf_metadata(doc_pk, doc_mu):
     """
     Extract all available metadata from the PDF.
@@ -123,6 +289,9 @@ def extract_pdf_metadata(doc_pk, doc_mu):
       - 'xmp'       : entries from the XMP metadata stream
       - 'catalog'   : selected entries from the document Catalog
                       (PDF version, PageMode, PageLayout, Lang)
+      - 'nonstandard': keys of the Catalog, trailer or pages that ISO
+                      32000-2 does not define (key 'Catalog', 'Trailer' or
+                      'Pages'; 1.4.2)
     """
     metadata = []
 
@@ -163,6 +332,14 @@ def extract_pdf_metadata(doc_pk, doc_mu):
                 metadata.append(("catalog", key, str(ref)))
     except Exception as e:
         metadata.append(("catalog", "_error", str(e)))
+
+    # --- Non-standard entries in the Catalog, trailer and pages (1.4.2) ---
+    try:
+        for place, text in nonstandard_by_place(
+                nonstandard_entries(doc_pk)).items():
+            metadata.append(("nonstandard", place, text))
+    except Exception as e:
+        metadata.append(("nonstandard", "_error", str(e)))
 
     # --- PyMuPDF supplemental metadata (PDF version, encryption) ---
     try:

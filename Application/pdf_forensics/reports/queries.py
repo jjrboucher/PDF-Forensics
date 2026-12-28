@@ -1689,6 +1689,11 @@ REPORTS = [
                    JOIN finding_types ft ON ft.id = f.finding_type_id
                    JOIN pages p ON p.id = f.page_id
                    WHERE p.analysis_id = a.id
+                     AND ft.code = 'NONSTANDARD_ENTRY')     AS "Non-standard Entries",
+                (SELECT COUNT(*) FROM findings f
+                   JOIN finding_types ft ON ft.id = f.finding_type_id
+                   JOIN pages p ON p.id = f.page_id
+                   WHERE p.analysis_id = a.id
                      AND ft.code = 'MIXED_CAMERA')          AS "Mixed Camera",
                 (SELECT COUNT(*) FROM findings f
                    JOIN finding_types ft ON ft.id = f.finding_type_id
@@ -1724,6 +1729,7 @@ REPORTS = [
             {"name": "Version",          "label": "Version",        "col_type": "numeric"},
             {"name": "Signature",        "label": "Signature",      "col_type": "numeric"},
             {"name": "Structural",       "label": "Structural",     "col_type": "numeric"},
+            {"name": "Non-standard Entries", "label": "Non-standard Entries", "col_type": "numeric"},
             {"name": "Mixed Camera",     "label": "Mixed Camera",   "col_type": "numeric"},
             {"name": "Redaction",        "label": "Redaction",      "col_type": "numeric"},
             {"name": "Text Overlay",     "label": "Text Overlay",   "col_type": "numeric"},
