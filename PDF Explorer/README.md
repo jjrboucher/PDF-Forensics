@@ -38,7 +38,7 @@ It is **not an analysis tool**. It doesn't score files, interpret findings or re
 | File | Description |
 |---|---|
 | `pdf-structure-explorer.html` | The explorer. A single, self-contained HTML file that includes the guide and the teaching samples. |
-| `Inside-a-PDF-guide.pdf` | The PDF edition of the guide (30 pages). The same file is built into the explorer as a sample. |
+| `Inside-a-PDF-guide.pdf` | The PDF edition of the guide (edition 1.1, 32 pages). The same file is built into the explorer as a sample. |
 | `SHA256SUMS.txt` | SHA-256 hashes of the two files above. |
 | `screenshot.png` | The screenshot used in this README. |
 
@@ -64,11 +64,22 @@ The window has three panes.
   - **Other objects:** everything else.
   - **Replaced or deleted in a later revision.**
 
-  Each component has a checkbox to highlight it and a colour swatch to choose its colour. An eye icon marks components visible on a page; a warning icon marks inconsistencies, and metadata fields that differ between the information dictionary and XMP.
+  Each component has a checkbox to highlight it and a colour swatch to choose its colour. An eye icon marks components visible on a page. A warning icon marks inconsistencies, metadata fields that differ between the information dictionary and XMP, and dictionary keys that ISO 32000 doesn't define (see [Non-standard keys](#non-standard-keys)). A tag icon marks extension keys the standard permits.
 - **Page view (centre).** The rendered page, with a box around each ticked component that has a position on the page. Clicking a box selects that component.
 - **Raw data and details (right).** The file's bytes in **Text** or **Hex** view, with every ticked component tinted in its colour. **Decoded** shows the uncompressed contents of a stream; components inside compressed streams, such as text objects or objects stored in object streams, are highlighted there. Below the bytes, the details panel explains the selected component. It shows its exact byte range, the clause that defines it, what it refers to and what refers to it, and checks such as whether an offset points where it should.
 
-Other features:
+### Non-standard keys
+
+The explorer checks the keys in the trailer (or cross-reference stream), the document catalog, page tree nodes, page objects and the information dictionary against the keys ISO 32000-1 and ISO 32000-2 define for each. Any other key is listed as a child of its dictionary, with its exact bytes and its value:
+
+- **Not defined in ISO 32000** (warning icon, highlighted by default): a key with no meaning in the standard and no developer prefix, such as `/Secretive (CYBER SECURITY)` added to a catalog with a PDF library. Readers ignore keys like this, so most viewers never show them.
+- **Developer-specific** or **private** (tag icon): keys starting with a four-character prefix followed by `_` or `:` (second-class names, such as `/AAPL:Keywords`), or with `XX` (third-class names). Annex E permits these.
+- **Custom entry** (tag icon): any extra key in the information dictionary, which the standard allows.
+
+Non-standard keys are also counted in the glossary and listed under **Checks** in the printable summary. Other dictionaries, such as fonts and annotations, aren't checked yet.
+
+### Other features
+
 
 - **Revisions.** For files with incremental updates, the revision switcher shows the document as it was at each `%%EOF`. It renders the earlier page, lists only the objects that existed then, and greys out the bytes added later.
 - **Glossary.** Every kind of component found in the open file, with counts, definitions, "In this file" links, and citations matched to the file's PDF version. PDF 1.x files cite ISO 32000-1:2008 by clause and page; PDF 2.0 files cite ISO 32000-2:2020. It can open in a new tab.
@@ -76,10 +87,10 @@ Other features:
 
 ## The guide: Inside a PDF
 
-*Inside a PDF: a structural guide for digital forensic examiners* explains PDF structure in technical detail, written for examiners. It is built into the explorer and is also available as [`Inside-a-PDF-guide.pdf`](Inside-a-PDF-guide.pdf).
+*Inside a PDF: a structural guide for digital forensic examiners* explains PDF structure in technical detail, written for examiners. It is built into the explorer and is also available as [`Inside-a-PDF-guide.pdf`](Inside-a-PDF-guide.pdf). The current edition is 1.1 (December 2026), which added a section on dictionary keys the standard doesn't define.
 
 1. Reading a PDF
-2. Objects
+2. Objects, including keys the standard doesn't define
 3. File layout
 4. Compressed structure
 5. Incremental updates and revisions
@@ -93,7 +104,7 @@ Other features:
 
 Chapters include **Forensic notes**, which explain why a structure matters to an examination together with its common innocent explanations, and **Try it** exercises that open a teaching sample. Clause references cite both ISO 32000-1:2008 (with page numbers) and ISO 32000-2:2020.
 
-The PDF edition is itself a teaching sample. It was built to contain embedded font subsets, bookmarks, internal and external links, information dictionary and XMP metadata, an attached file, object streams with a cross-reference stream, and an incremental update. Open it in the explorer to find each of them.
+The PDF edition is itself a teaching sample. It was built to contain embedded font subsets, bookmarks, internal and external links, information dictionary and XMP metadata (with a custom `/Edition` entry), an attached file, object streams with a cross-reference stream, and an incremental update. Open it in the explorer to find each of them.
 
 The free sources the guide relies on:
 
@@ -114,7 +125,7 @@ Eight small PDFs are built into the explorer (**Samples** menu, or the start scr
 | Encrypted | AES-256 with an empty user password: the structure is readable, the streams are not. |
 | Signed | A real digital signature made with a self-signed teaching certificate, plus a comment added after signing. The signed byte ranges and the excluded signature value can be highlighted. |
 | Attachment and actions | An attached file, a JavaScript open action (it only displays a message), a bookmark, a link annotation and a file attachment annotation. |
-| Anomalies | A stray `%%EOF`, a wrong cross-reference offset, a `/Length` that doesn't match its data, an unreferenced object, a version mismatch and data after the final `%%EOF`. Deliberately damaged. |
+| Anomalies | A stray `%%EOF`, a wrong cross-reference offset, a `/Length` that doesn't match its data, an unreferenced object, a version mismatch, a catalog key that ISO 32000 doesn't define (`/Secretive`) and data after the final `%%EOF`. Deliberately damaged. |
 | This guide (PDF edition) | The guide itself, with the features listed above. |
 
 Because the signing certificate is self-signed, signature validators will report that the signer's identity can't be trusted. That is expected: the sample teaches structure, not trust.

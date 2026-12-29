@@ -1,2 +1,2 @@
-aa2fcf9b90f3fae9b185b53c902d8c4eaf39c8add1480ba778e469b78b3c5822  pdf-structure-explorer.html
-a0ee6bc99a087480a79ecf72947ae0bdc85fea1a64e0004eb223d227938ffec1  Inside-a-PDF-guide.pdf
+f78fd209830720b435e28ac36181d7a8ec8ab436b6820d37bc20586e648a87c6  pdf-structure-explorer.html
+cccb711028b6fa99fbb448641b91c11240c04f6fede5187058507edcf90edbe8  Inside-a-PDF-guide.pdf
