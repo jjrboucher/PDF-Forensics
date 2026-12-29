@@ -3,7 +3,7 @@
 ![Application: Apache 2.0](https://img.shields.io/badge/Application-Apache_2.0-blue.svg)
 ![Course & Guide: CC BY 4.0](https://img.shields.io/badge/Course_%26_Guide-CC_BY_4.0-lightgrey.svg)
 ![Application version](https://img.shields.io/badge/app-v1.4.2-informational)
-![Explorer version](https://img.shields.io/badge/explorer-v1.0-informational)
+![Explorer version](https://img.shields.io/badge/explorer-v1.1-informational)
 ![Course version](https://img.shields.io/badge/course-0.9_pre--release-orange)
 ![Python](https://img.shields.io/badge/python-3.9%2B-blue)
 
@@ -13,7 +13,7 @@ documents. This repository brings together four companion pieces:
 | Component | What it is | Location | Status |
 |---|---|---|---|
 | **PDF Forensics Suite** | A desktop and command-line application that examines PDFs for signs of alteration and produces reports, graphs, spreadsheets and a case index | [`Application/`](Application) | v1.4.2 (build 2026-12-27) |
-| **PDF Structure Explorer** | A single-file, browser-based learning tool that shows any PDF's internal structure: select a component to see it on the page and in the raw bytes. Includes the guide *Inside a PDF* and teaching sample PDFs | [`PDF Explorer/`](PDF%20Explorer) | v1.0 (2026-11-04) |
+| **PDF Structure Explorer** | A single-file, browser-based learning tool that shows any PDF's internal structure: select a component to see it on the page and in the raw bytes. Includes the guide *Inside a PDF* and teaching sample PDFs | [`PDF Explorer/`](PDF%20Explorer) | v1.1 (2026-12-29) |
 | **PDF Forensics Examiner Course** | A self-paced, browser-based course with lessons, hands-on labs, quizzes, a capstone exercise, a final assessment and a certificate | [`Course/`](Course) | 0.9 pre-release (beta review) |
 | **Technical Reference Guide** | An in-depth guide to PDF structure, detection logic, risk scoring, false positives, counter-verification and chain of custody | [`PDF_Forensics_Technical_Guide.docx`](PDF_Forensics_Technical_Guide.docx) | v1.3 (applies to Suite v1.4.2) |
 
@@ -62,6 +62,7 @@ PDF-Forensics/
 │   ├── pdf-structure-explorer.html        The explorer; open it in a browser
 │   ├── Inside-a-PDF-guide.pdf             PDF edition of the guide "Inside a PDF"
 │   ├── SHA256SUMS.txt                     Hashes of the two files above
+│   ├── CHANGELOG.md                       What changed in each version
 │   └── screenshot.png
 └── Course/                                PDF Forensics Examiner Course (CC BY 4.0)
     ├── README.md                          Course documentation
@@ -144,10 +145,13 @@ It also includes:
 
 - a revision switcher that shows the document as it was at each incremental
   update;
+- detection of dictionary keys the PDF standard doesn't define, which viewers
+  ignore and so never display, distinguished from the extension keys the
+  standard permits;
 - a glossary of every kind of component in the open file, with version-aware
   citations;
-- the guide *Inside a PDF: a structural guide for digital forensic examiners*,
-  in the app and as a PDF;
+- the guide *Inside a PDF: a structural guide for digital forensic examiners*
+  (edition 1.1), in the app and as a PDF;
 - eight purpose-built teaching samples with "Try it" exercises;
 - exports: an interactive report (the explorer with the PDF built in) and a
   printable summary.
@@ -155,7 +159,9 @@ It also includes:
 The explorer is a single HTML file with nothing to install. Download
 [`PDF Explorer/pdf-structure-explorer.html`](PDF%20Explorer/pdf-structure-explorer.html)
 and open it in a browser; PDFs are read locally and never uploaded. See
-[`PDF Explorer/README.md`](PDF%20Explorer/README.md) for details.
+[`PDF Explorer/README.md`](PDF%20Explorer/README.md) for details, and
+[`PDF Explorer/CHANGELOG.md`](PDF%20Explorer/CHANGELOG.md) for what changed in
+each version.
 
 The explorer is a learning aid, not an analysis tool: it shows structure but
 doesn't score or interpret it. For analysis, use the Suite; to build the skills
