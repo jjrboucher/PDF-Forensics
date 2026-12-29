@@ -1,6 +1,6 @@
 # PDF Structure Explorer
 
-![Explorer version](https://img.shields.io/badge/explorer-v1.0-informational)
+![Explorer version](https://img.shields.io/badge/explorer-v1.1-informational)
 ![Software: Apache 2.0](https://img.shields.io/badge/Software-Apache_2.0-blue.svg)
 ![Guide: CC BY 4.0](https://img.shields.io/badge/Guide-CC_BY_4.0-lightgrey.svg)
 
@@ -40,6 +40,7 @@ It is **not an analysis tool**. It doesn't score files, interpret findings or re
 | `pdf-structure-explorer.html` | The explorer. A single, self-contained HTML file that includes the guide and the teaching samples. |
 | `Inside-a-PDF-guide.pdf` | The PDF edition of the guide (edition 1.1, 32 pages). The same file is built into the explorer as a sample. |
 | `SHA256SUMS.txt` | SHA-256 hashes of the two files above. |
+| `CHANGELOG.md` | What changed in each version. |
 | `screenshot.png` | The screenshot used in this README. |
 
 ## Getting started
